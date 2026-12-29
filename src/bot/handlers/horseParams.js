@@ -1,9 +1,4 @@
 // src/bot/handlers/horseParams.js
-// Обработка deep-link /start params_<auctionId>.
-// ВАЖНО: используем bot.command('start', ...) + next(), а не bot.start(...),
-// чтобы не перезаписывать обработчик из start.js.
-// start.js должен быть загружен РАНЬШЕ и в конце своего bot.start вызывать next().
-
 const bot = require('../bot');
 const Auction = require('../../db/models/Auction');
 const AuctionDraft = require('../../db/models/AuctionDraft');
@@ -49,8 +44,6 @@ bot.command('start', async (ctx, next) => {
       { parse_mode: 'HTML' }
     );
 
-    // Если фото параметров лежат отдельно в paramPhotos — берём их,
-    // иначе (старый формат allPhotos, где первое — основное) отрезаем первое.
     const paramsPhotos = (auction.data?.paramPhotos && auction.data.paramPhotos.length > 0)
       ? auction.data.paramPhotos
       : allPhotos.slice(1);
