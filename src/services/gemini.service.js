@@ -5,9 +5,16 @@ const axios = require('axios');
 const { SocksProxyAgent } = require('socks-proxy-agent');
 const logger = require('../utils/logger');
 
+// ============ НАСТРОЙКИ ТАЙМАУТОВ ============
+const ATTEMPT_TIMEOUT_MS = parseInt(process.env.OCR_ATTEMPT_TIMEOUT_MS || '45000', 10); // 45 сек на модель
+const TOTAL_OCR_TIMEOUT_MS = parseInt(process.env.OCR_TOTAL_TIMEOUT_MS || '120000', 10); // 120 сек на весь OCR
+const DOWNLOAD_TIMEOUT_MS = parseInt(process.env.OCR_DOWNLOAD_TIMEOUT_MS || '20000', 10); // 20 сек на скачивание
+
 // ============ GEMINI SETUP ============
 const gemini = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
+// Порядок оставили как был (для логов/приоритета при равном времени),
+// но теперь ВСЕ модели запускаются параллельно.
 const GEMINI_MODELS = [
   'gemini-3.6-flash',
   'gemini-3.5-flash',
@@ -20,7 +27,6 @@ const GEMINI_MODELS = [
 const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || null;
 const NVIDIA_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 
-// VLM-модели (совместимы с /v1/chat/completions и image_url)
 const NVIDIA_MODELS = [
   'nvidia/cosmos3-nano-reasoner',
   'meta/llama-3.2-90b-vision-instruct',
@@ -49,26 +55,52 @@ if (PROXY_URL) {
   console.log('🌐 OCR axios without proxy');
 }
 
+// ============ УТИЛИТЫ ============
+function withTimeout(promise, ms, label = 'operation') {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`${label} timeout after ${ms}ms`);
+      err.code = 'OCR_TIMEOUT';
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function elapsed(start) {
+  return `${Date.now() - start}ms`;
+}
+
 // ============ DOWNLOAD ============
 async function downloadImage(telegram, fileId) {
-  const link = await telegram.getFileLink(fileId);
+  const start = Date.now();
+  const link = await withTimeout(
+    telegram.getFileLink(fileId),
+    DOWNLOAD_TIMEOUT_MS,
+    'getFileLink'
+  );
   console.log('OCR: downloading from', link.href.replace(/bot[^/]+/, 'bot***'));
-  const response = await axiosInstance.get(link.href, { responseType: 'arraybuffer' });
+
+  const response = await withTimeout(
+    axiosInstance.get(link.href, { responseType: 'arraybuffer', timeout: DOWNLOAD_TIMEOUT_MS }),
+    DOWNLOAD_TIMEOUT_MS + 2000,
+    'downloadImage'
+  );
+
   const buffer = Buffer.from(response.data);
-  console.log('OCR: downloaded', buffer.length, 'bytes');
+  console.log(`OCR: downloaded ${buffer.length} bytes (${elapsed(start)})`);
   return buffer;
 }
 
 async function downloadImages(telegram, fileIds) {
-  const buffers = [];
-  for (const fileId of fileIds) {
-    buffers.push(await downloadImage(telegram, fileId));
-  }
+  // Параллельно скачиваем все фото — быстрее
+  const buffers = await Promise.all(fileIds.map(id => downloadImage(telegram, id)));
   return buffers;
 }
 
-// ============ GEMINI CALL ============
-async function tryGeminiModel(payload, modelName, maxAttempts = 3) {
+// ============ GEMINI CALL (одна модель, с ретраями) ============
+async function tryGeminiModel(payload, modelName, maxAttempts = 2) {
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -77,7 +109,7 @@ async function tryGeminiModel(payload, modelName, maxAttempts = 3) {
       lastError = error;
       const status = error?.status || error?.code || 0;
       if ((status === 503 || status === 429) && attempt < maxAttempts) {
-        const delay = 2000 * attempt;
+        const delay = 1500 * attempt;
         logger.warn(`Gemini ${modelName} retry ${attempt}/${maxAttempts} after ${delay}ms (status ${status})`);
         await new Promise(r => setTimeout(r, delay));
         continue;
@@ -88,26 +120,57 @@ async function tryGeminiModel(payload, modelName, maxAttempts = 3) {
   throw lastError;
 }
 
-async function callGeminiCascade(payload) {
-  let lastError;
-  for (const modelName of GEMINI_MODELS) {
+// ============ GEMINI RACE ============
+// Запускает ВСЕ модели параллельно.
+// Возвращает первый валидный ответ (прошедший validator) или бросает ошибку.
+async function callGeminiRace(payload, validator) {
+  const start = Date.now();
+  let resolved = false;
+
+  const tasks = GEMINI_MODELS.map(async (modelName) => {
+    const modelStart = Date.now();
     try {
-      logger.info(`Gemini trying model: ${modelName}`);
-      const response = await tryGeminiModel(payload, modelName, 3);
-      logger.info(`Gemini success with model: ${modelName}`);
-      return { provider: 'gemini', response };
+      const response = await withTimeout(
+        tryGeminiModel(payload, modelName, 2),
+        ATTEMPT_TIMEOUT_MS,
+        `Gemini ${modelName}`
+      );
+
+      const text = response?.text || '';
+      if (!text) throw new Error('empty response');
+
+      // Проверяем, что это валидный JSON и он проходит validator (если задан)
+      const clean = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+      const parsed = JSON.parse(clean);
+      if (validator && !validator(parsed)) {
+        throw new Error('validator rejected response');
+      }
+
+      if (!resolved) {
+        resolved = true;
+        logger.info(`🏆 Gemini WINNER: ${modelName} (${elapsed(modelStart)}, total ${elapsed(start)})`);
+      }
+      return { provider: 'gemini', model: modelName, response, parsed };
     } catch (error) {
       const status = error?.status || error?.code || 0;
-      logger.warn(`Gemini model ${modelName} failed (status ${status}): ${error.message}`);
-      lastError = error;
-      continue;
+      logger.warn(`Gemini ${modelName} failed (${elapsed(modelStart)}, status ${status}): ${error.message}`);
+      throw error;
     }
+  });
+
+  try {
+    return await Promise.any(tasks);
+  } catch (aggregateError) {
+    // Все модели упали
+    const errors = aggregateError?.errors || [];
+    const summary = errors.map(e => e.message).join('; ');
+    logger.error(`Gemini race: all models failed. ${summary}`);
+    throw new Error(`GEMINI_ALL_FAILED: ${summary}`);
   }
-  throw lastError;
 }
 
-// ============ NVIDIA NIM CALL ============
-async function tryNvidiaModel(messages, modelName, maxAttempts = 3) {
+// ============ NVIDIA CALL (одна модель, с ретраями) ============
+async function tryNvidiaModel(messages, modelName, maxAttempts = 2, abortSignal = null) {
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -126,7 +189,8 @@ async function tryNvidiaModel(messages, modelName, maxAttempts = 3) {
             'Content-Type': 'application/json',
             'Accept': 'application/json'
           },
-          timeout: 60000
+          timeout: ATTEMPT_TIMEOUT_MS,
+          signal: abortSignal || undefined
         }
       );
 
@@ -136,7 +200,7 @@ async function tryNvidiaModel(messages, modelName, maxAttempts = 3) {
       const status = error?.response?.status || 0;
       const detail = error?.response?.data?.detail || error?.response?.data?.error?.message || error.message;
       if ((status === 429 || status === 503 || status === 500) && attempt < maxAttempts) {
-        const delay = 2000 * attempt;
+        const delay = 1500 * attempt;
         logger.warn(`NVIDIA ${modelName} retry ${attempt}/${maxAttempts} after ${delay}ms (status ${status}: ${detail})`);
         await new Promise(r => setTimeout(r, delay));
         continue;
@@ -147,40 +211,77 @@ async function tryNvidiaModel(messages, modelName, maxAttempts = 3) {
   throw lastError;
 }
 
-async function callNvidiaCascade(messages) {
-  let lastError;
-  for (const modelName of NVIDIA_MODELS) {
+// ============ NVIDIA RACE ============
+async function callNvidiaRace(messages, validator) {
+  if (!NVIDIA_API_KEY) {
+    throw new Error('NVIDIA_API_KEY is not set');
+  }
+
+  const start = Date.now();
+  let resolved = false;
+  const controllers = [];
+
+  const tasks = NVIDIA_MODELS.map(async (modelName) => {
+    const modelStart = Date.now();
+    const controller = new AbortController();
+    controllers.push(controller);
+
     try {
-      logger.info(`NVIDIA trying model: ${modelName}`);
-      const text = await tryNvidiaModel(messages, modelName, 3);
-      logger.info(`NVIDIA success with model: ${modelName}`);
-      return { provider: 'nvidia', text };
+      const text = await withTimeout(
+        tryNvidiaModel(messages, modelName, 2, controller.signal),
+        ATTEMPT_TIMEOUT_MS,
+        `NVIDIA ${modelName}`
+      );
+
+      if (!text) throw new Error('empty response');
+
+      const clean = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+      const parsed = JSON.parse(clean);
+      if (validator && !validator(parsed)) {
+        throw new Error('validator rejected response');
+      }
+
+      if (!resolved) {
+        resolved = true;
+        logger.info(`🏆 NVIDIA WINNER: ${modelName} (${elapsed(modelStart)}, total ${elapsed(start)})`);
+        // Отменяем остальные запросы
+        for (const c of controllers) {
+          if (!c.signal.aborted && c !== controller) {
+            try { c.abort(); } catch (e) {}
+          }
+        }
+      }
+      return { provider: 'nvidia', model: modelName, text, parsed };
     } catch (error) {
       const status = error?.response?.status || 0;
       const detail = error?.response?.data?.detail || error?.response?.data?.error?.message || error.message;
-      logger.warn(`NVIDIA model ${modelName} failed (status ${status}): ${detail}`);
-      lastError = error;
-      continue;
+      logger.warn(`NVIDIA ${modelName} failed (${elapsed(modelStart)}, status ${status}): ${detail}`);
+      throw error;
     }
+  });
+
+  try {
+    return await Promise.any(tasks);
+  } catch (aggregateError) {
+    const errors = aggregateError?.errors || [];
+    const summary = errors.map(e => e.message).join('; ');
+    logger.error(`NVIDIA race: all models failed. ${summary}`);
+    throw new Error(`NVIDIA_ALL_FAILED: ${summary}`);
   }
-  throw lastError;
 }
 
-// ============ BUILD MESSAGES FOR NVIDIA (OpenAI-compatible) ============
+// ============ BUILD MESSAGES ============
 function buildNvidiaMessages(prompt, base64Images) {
   const content = [{ type: 'text', text: prompt }];
-
   for (const b64 of base64Images) {
     content.push({
       type: 'image_url',
       image_url: { url: `data:image/jpeg;base64,${b64}` }
     });
   }
-
   return [{ role: 'user', content }];
 }
 
-// ============ BUILD PAYLOAD FOR GEMINI ============
 function buildGeminiPayload(prompt, base64Images) {
   const parts = [{ text: prompt }];
   for (const b64 of base64Images) {
@@ -192,10 +293,28 @@ function buildGeminiPayload(prompt, base64Images) {
   };
 }
 
+// ============ VALIDATOR ============
+// Проверяем, что ответ — объект с хотя бы одним ожидаемым полем.
+// Это отсекает пустые/битые ответы, чтобы race не «выиграл» мусор.
+function makeValidator(category) {
+  return (parsed) => {
+    if (!parsed || typeof parsed !== 'object') return false;
+    if (category === 'horse') {
+      return !!(parsed.species || parsed.gender || parsed.size);
+    }
+    if (category === 'accessory') {
+      return !!(parsed.name || parsed.accessoryType);
+    }
+    return !!(parsed.name);
+  };
+}
+
 // ============ UNIVERSAL OCR ============
 async function extractAllData(imageBuffers, category = 'horse') {
   const buffers = Array.isArray(imageBuffers) ? imageBuffers : [imageBuffers];
   const base64Images = buffers.map(b => b.toString('base64'));
+
+  const startedAt = Date.now();
 
   let prompt;
 
@@ -273,31 +392,30 @@ async function extractAllData(imageBuffers, category = 'horse') {
     `;
   }
 
+  const validator = makeValidator(category);
   let rawText = null;
+  let parsedData = null;
   let provider = null;
 
-  // 1. Пробуем Gemini
+  // 1. Пробуем Gemini (параллельная гонка моделей)
   try {
     const payload = buildGeminiPayload(prompt, base64Images);
-    const result = await callGeminiCascade(payload);
+    const result = await callGeminiRace(payload, validator);
     rawText = result.response.text;
-    provider = 'gemini';
+    parsedData = result.parsed;
+    provider = `gemini:${result.model}`;
   } catch (geminiError) {
     logger.warn(`Gemini failed entirely: ${geminiError.message}`);
 
-    // 2. Пробуем NVIDIA
-    if (NVIDIA_API_KEY) {
-      try {
-        const messages = buildNvidiaMessages(prompt, base64Images);
-        const result = await callNvidiaCascade(messages);
-        rawText = result.text;
-        provider = 'nvidia';
-      } catch (nvidiaError) {
-        logger.error(`NVIDIA failed entirely: ${nvidiaError.message}`);
-        throw new Error('OCR_ERROR');
-      }
-    } else {
-      logger.error('NVIDIA_API_KEY is not set in .env');
+    // 2. Пробуем NVIDIA (параллельная гонка моделей)
+    try {
+      const messages = buildNvidiaMessages(prompt, base64Images);
+      const result = await callNvidiaRace(messages, validator);
+      rawText = result.text;
+      parsedData = result.parsed;
+      provider = `nvidia:${result.model}`;
+    } catch (nvidiaError) {
+      logger.error(`NVIDIA failed entirely: ${nvidiaError.message}`);
       throw new Error('OCR_ERROR');
     }
   }
@@ -306,9 +424,13 @@ async function extractAllData(imageBuffers, category = 'horse') {
   console.log(rawText);
   console.log('===============');
 
+  // Общий таймаут на весь OCR (страховка)
+  if (Date.now() - startedAt > TOTAL_OCR_TIMEOUT_MS) {
+    logger.warn(`OCR total time exceeded ${TOTAL_OCR_TIMEOUT_MS}ms, but we have a response — returning it`);
+  }
+
   try {
-    let clean = rawText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
-    const data = JSON.parse(clean);
+    const data = parsedData;
 
     if (category === 'horse') {
       let wings = data.wings || null;
@@ -354,7 +476,7 @@ async function extractAllData(imageBuffers, category = 'horse') {
   }
 }
 
-// Оставляем старые функции для совместимости
+// ============ СОВМЕСТИМОСТЬ ============
 async function extractHorseData(imageBuffer) {
   return extractAllData([imageBuffer], 'horse');
 }
@@ -369,5 +491,9 @@ module.exports = {
   extractHorseData,
   extractMutationSlots,
   downloadImage,
-  downloadImages
+  downloadImages,
+  // Экспортируем для тестов/настройки
+  ATTEMPT_TIMEOUT_MS,
+  TOTAL_OCR_TIMEOUT_MS,
+  DOWNLOAD_TIMEOUT_MS
 };
