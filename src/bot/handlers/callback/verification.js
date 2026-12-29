@@ -10,8 +10,6 @@ const AuctionDraft = require('../../../db/models/AuctionDraft');
 const config = require('../../../config');
 
 // ============ MODELS ============
-// ✅ Только рабочие модели. Убрали несуществующие (3.6-flash-lite → 404).
-// Порядок: от быстрой к медленной. Последняя — самая стабильная (lite).
 const VERIFY_MODELS = [
   'gemini-3.5-flash-lite',
   'gemini-3.6-flash',
@@ -22,7 +20,6 @@ const VERIFY_MODELS = [
 // ============ LANGUAGE CHECK ============
 async function checkLanguage(imageBuffers) {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
   const buffers = Array.isArray(imageBuffers) ? imageBuffers : [imageBuffers];
 
   const prompt = `
@@ -47,7 +44,6 @@ async function checkLanguage(imageBuffers) {
 - Любые другие слова на кириллице
 
 ВАЖНО: если хотя бы ОДНО слово интерфейса на русском — это РУССКИЙ интерфейс.
-
 Интерфейс СЧИТАЕТСЯ АНГЛИЙСКИМ, только если ВСЕ видимые слова интерфейса — на английском.
 
 Верни СТРОГО JSON без markdown:
@@ -68,10 +64,8 @@ async function checkLanguage(imageBuffers) {
     config: { responseMimeType: 'application/json', temperature: 0.0 }
   };
 
-  let lastError;
   for (const modelName of VERIFY_MODELS) {
     const maxAttempts = 2;
-
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const response = await ai.models.generateContent({ ...payload, model: modelName });
@@ -86,9 +80,7 @@ async function checkLanguage(imageBuffers) {
           reason: data.reason || ''
         };
       } catch (error) {
-        lastError = error;
         const status = error?.status || error?.code || 0;
-
         if ((status === 503 || status === 429) && attempt < maxAttempts) {
           const delay = 1500 * attempt;
           console.warn(`⚠️ Язык ${modelName} retry ${attempt}/${maxAttempts} через ${delay}ms (status ${status})`);
@@ -108,10 +100,8 @@ async function checkLanguage(imageBuffers) {
 // ============ COMPARE WITH TEMPLATE ============
 async function compareWithTemplate(imageBuffers, templateData, category = 'horse') {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
   const buffers = Array.isArray(imageBuffers) ? imageBuffers : [imageBuffers];
 
-  // ✅ Нормализация слотов мутаций: любое N/N или N/M → N/4
   const normalizeSlots = (slots) => {
     if (!slots) return null;
     const m = String(slots).match(/(\d+)\s*\/\s*\d+/);
@@ -120,8 +110,6 @@ async function compareWithTemplate(imageBuffers, templateData, category = 'horse
   };
 
   const templateSlotsNormalized = normalizeSlots(templateData.mutationSlots);
-
-  // ✅ Не сравниваем поля, которые продавец не указал (—, null, '', 'нет')
   const templateSpecies = templateData.species && templateData.species !== '—' ? templateData.species : null;
   const templateGender = templateData.gender && templateData.gender !== '—' ? templateData.gender : null;
   const templateSize = templateData.size && templateData.size !== '—' ? templateData.size : null;
@@ -149,32 +137,15 @@ async function compareWithTemplate(imageBuffers, templateData, category = 'horse
 - Мутации: ${templateMutations || 'НЕ УКАЗАНО — не проверяй'}
 
 КРИТИЧЕСКИ ВАЖНЫЕ ПРАВИЛА:
-
 1. SPECIES: русское ↔ английское = СОВПАДАЕТ (ГАРГУЛЬЯ = GARGOYLE, ЕДИНОРОГ = UNICORN).
-
 2. GENDER: МУЖСКОЙ = MALE, ЖЕНСКИЙ = FEMALE.
-
 3. SIZE: сравнивай только первое слово до скобок. "DRAFT (ПРОЕКТ)" → "DRAFT".
-
 4. Fertility: ДА → на фото НЕТ INFERTILE; НЕТ → на фото ЕСТЬ INFERTILE.
-
-5. Elder: 
-   - Если в шаблоне "да" → на фото должно быть ELDER или AGE: ELDER.
-   - Если в шаблоне "нет" → на фото НЕ должно быть ELDER.
-   - Если в шаблоне НЕ УКАЗАНО → игнорируй этот параметр, не считай расхождением.
-
-6. Wings: если указаны — должны быть на фото. Если НЕТ → на фото не должно быть.
-
-7. СЛОТЫ МУТАЦИЙ — ОСОБОЕ ПРАВИЛО:
-   - Знаменатель ВСЕГДА приводится к 4.
-   - Если в шаблоне "3/4", а на фото "3/3" → это ОДИНАКОВО, расхождения НЕТ.
-   - Если в шаблоне "2/4", а на фото "2/2" → это ОДИНАКОВО, расхождения НЕТ.
-   - Сравнивай ТОЛЬКО ЧИСЛИТЕЛЬ (число слева от "/").
-   - Пример: "0/1" = "0/4" = СОВПАДАЕТ, "3/3" = "3/4" = СОВПАДАЕТ, "2/4" ≠ "3/4" = РАСХОЖДЕНИЕ.
-
-8. Mutations: каждая мутация из шаблона ДОЛЖНА быть на фото. Если чего-то нет — расхождение.
-
-9. Если поле в шаблоне НЕ УКАЗАНО (—, null, пусто) — НЕ считай это расхождением. Просто пропусти.
+5. Elder: "да" → ELDER/AGE: ELDER; "нет" → не должно быть ELDER; НЕ УКАЗАНО → игнорируй.
+6. Wings: если указаны — должны быть на фото; если НЕТ → не должно быть.
+7. СЛОТЫ МУТАЦИЙ: знаменатель приводится к 4; сравнивай только числитель ("3/3" = "3/4" = СОВПАДАЕТ; "2/4" ≠ "3/4").
+8. Mutations: каждая мутация из шаблона ДОЛЖНА быть на фото.
+9. Если поле НЕ УКАЗАНО (—, null, пусто) — НЕ считай расхождением.
 
 Если не уверен — считай, что расхождение ЕСТЬ (кроме случая #9).
 
@@ -241,7 +212,6 @@ async function compareWithTemplate(imageBuffers, templateData, category = 'horse
   let lastError;
   for (const modelName of VERIFY_MODELS) {
     const maxAttempts = 2;
-
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const response = await ai.models.generateContent({ ...payload, model: modelName });
@@ -254,7 +224,6 @@ async function compareWithTemplate(imageBuffers, templateData, category = 'horse
         errors = errors.filter(err => {
           const lower = err.toLowerCase();
 
-          // Фильтр ложных ошибок на слоты мутаций: N/N vs N/4 — это не ошибка
           if (lower.includes('слот') && lower.includes('мутаци')) {
             const numbers = err.match(/(\d+)\s*\/\s*\d+/g);
             if (numbers && numbers.length >= 2) {
@@ -262,40 +231,21 @@ async function compareWithTemplate(imageBuffers, templateData, category = 'horse
               if (numerators[0] === numerators[1]) return false;
             }
           }
-
-          // Фильтр ложных ошибок на elder: шаблон не указан → не считаем ошибкой
-          if (lower.includes('элдер') || lower.includes('elder')) {
-            if (!templateElder) return false;
-          }
-
-          // Фильтр ложных ошибок на fertility: шаблон не указан → не считаем
-          if (lower.includes('фертильность') || lower.includes('fertility')) {
-            if (!templateFertility) return false;
-          }
-
-          // Фильтр ложных ошибок на вид, пол, размер: если шаблон пустой — игнорируем
-          if (lower.includes('вид') || lower.includes('species')) {
-            if (!templateSpecies) return false;
-          }
-          if (lower.includes('пол') || lower.includes('gender')) {
-            if (!templateGender) return false;
-          }
-          if (lower.includes('размер') || lower.includes('size')) {
-            if (!templateSize) return false;
-          }
+          if (lower.includes('элдер') || lower.includes('elder')) { if (!templateElder) return false; }
+          if (lower.includes('фертильность') || lower.includes('fertility')) { if (!templateFertility) return false; }
+          if (lower.includes('вид') || lower.includes('species')) { if (!templateSpecies) return false; }
+          if (lower.includes('пол') || lower.includes('gender')) { if (!templateGender) return false; }
+          if (lower.includes('размер') || lower.includes('size')) { if (!templateSize) return false; }
 
           return true;
         });
 
         const matches = errors.length === 0;
-
         console.log(`✅ Проверка успешна с ${modelName} — matches: ${matches}, errors: ${errors.length}`);
-
         return { matches, errors };
       } catch (error) {
         lastError = error;
         const status = error?.status || error?.code || 0;
-
         if ((status === 503 || status === 429) && attempt < maxAttempts) {
           const delay = 1500 * attempt;
           console.warn(`⚠️ Проверка ${modelName} retry ${attempt}/${maxAttempts} через ${delay}ms (status ${status})`);
@@ -316,9 +266,7 @@ async function compareWithTemplate(imageBuffers, templateData, category = 'horse
 async function runVerification(ctx, draft, waitMsgId) {
   try {
     const paramPhotos = draft.data.paramPhotos || [];
-    if (paramPhotos.length === 0) {
-      throw new Error('Нет фото параметров для проверки');
-    }
+    if (paramPhotos.length === 0) throw new Error('Нет фото параметров для проверки');
 
     console.log(`⏳ Проверка: загрузка ${paramPhotos.length} фото`);
 
@@ -329,7 +277,6 @@ async function runVerification(ctx, draft, waitMsgId) {
       imageBuffers.push(Buffer.from(response.data));
     }
 
-    // ШАГ 1: Проверка языка интерфейса
     console.log('🌐 Шаг 1: определение языка');
     const langResult = await checkLanguage(imageBuffers);
 
@@ -337,9 +284,7 @@ async function runVerification(ctx, draft, waitMsgId) {
       console.log('🚫 Обнаружен русский интерфейс — проверка отменена');
 
       await ctx.telegram.editMessageText(
-        config.ADMIN_CHAT_ID,
-        waitMsgId,
-        null,
+        config.ADMIN_CHAT_ID, waitMsgId, null,
         `🚫 *Скриншот на русском языке!*\n\n` +
         `Проверка не запускается для скриншотов с русским интерфейсом игры.\n\n` +
         `Продавцу отправлено требование загрузить английский скриншот.`,
@@ -385,7 +330,6 @@ async function runVerification(ctx, draft, waitMsgId) {
       return;
     }
 
-    // ШАГ 2: Сверка данных с шаблоном
     console.log('✅ Английский интерфейс подтверждён — полная проверка');
 
     let result;
@@ -395,9 +339,7 @@ async function runVerification(ctx, draft, waitMsgId) {
       console.error('❌ Все модели проверки недоступны:', compareError.message);
 
       await ctx.telegram.editMessageText(
-        config.ADMIN_CHAT_ID,
-        waitMsgId,
-        null,
+        config.ADMIN_CHAT_ID, waitMsgId, null,
         `⚠️ *Проверка временно недоступна.*\n\n` +
         `Автоматическая проверка не смогла обработать фото (модели перегружены).\n\n` +
         `Проверьте вручную через кнопки ниже.`,
@@ -418,9 +360,7 @@ async function runVerification(ctx, draft, waitMsgId) {
       const isAutoMode = settings.publishMode === 'auto';
 
       await ctx.telegram.editMessageText(
-        config.ADMIN_CHAT_ID,
-        waitMsgId,
-        null,
+        config.ADMIN_CHAT_ID, waitMsgId, null,
         isAutoMode
           ? '✅ *Проверка пройдена!*\n\nДанные с фото совпадают с шаблоном.\n🚀 Публикую в канал...'
           : '✅ *Проверка пройдена!*\n\nДанные с фото совпадают с шаблоном.\n👮 Ожидайте ручной модерации.',
@@ -473,12 +413,9 @@ async function runVerification(ctx, draft, waitMsgId) {
           '✅ Ваш аукцион прошёл проверку! Ожидайте финального одобрения администратора.'
         );
       } catch (e) {}
-
     } else {
       await ctx.telegram.editMessageText(
-        config.ADMIN_CHAT_ID,
-        waitMsgId,
-        null,
+        config.ADMIN_CHAT_ID, waitMsgId, null,
         `❌ *Проверка НЕ пройдена!*\n\nНайдены расхождения:\n${result.errors.map(e => '• ' + e).join('\n')}`,
         { parse_mode: 'Markdown' }
       );
@@ -514,15 +451,12 @@ async function runVerification(ctx, draft, waitMsgId) {
       );
       await AuctionDraft.findByIdAndUpdate(draft._id, { adminKeyboardMsgId: keyboardMsg.message_id });
     }
-
   } catch (err) {
     console.error('Verification error (outer):', err?.message || err);
 
     try {
       await ctx.telegram.editMessageText(
-        config.ADMIN_CHAT_ID,
-        waitMsgId,
-        null,
+        config.ADMIN_CHAT_ID, waitMsgId, null,
         `⚠️ Проверка не удалась.\n\nПроверьте вручную через кнопки модерации ниже.`,
         { parse_mode: 'Markdown' }
       );
