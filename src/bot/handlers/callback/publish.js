@@ -1,0 +1,126 @@
+// src/bot/handlers/callback/publish.js
+const bot = require('../../bot');
+const auctionService = require('../../../services/auction.service');
+const templateService = require('../../../services/template.service');
+const stateManager = require('../../../fsm/state.manager');
+const keyboards = require('../../keyboards/main');
+const AuctionDraft = require('../../../db/models/AuctionDraft');
+const config = require('../../../config');
+const { validateRequiredFields, formatMissingFields } = require('../../../utils/helpers');
+const { sendToAdminChat } = require('./admin-send');
+const { showAuctionTemplate } = require('./template');
+
+const safeDeleteCurrentMessage = async (ctx) => {
+  try { await ctx.deleteMessage(); } catch (e) {}
+};
+
+bot.action('action_publish', async (ctx) => {
+  await ctx.answerCbQuery();
+  const s = stateManager.getState(ctx);
+  if (!s?.draftId) { await ctx.reply('❌ Черновик не найден'); stateManager.clearState(ctx); return; }
+  const d = await AuctionDraft.findById(s.draftId);
+  if (!d) { await ctx.reply('❌ Черновик не найден'); stateManager.clearState(ctx); return; }
+
+  const m = validateRequiredFields(d.category, d.data);
+  if (m.length > 0) { await ctx.reply(formatMissingFields(m)); return; }
+
+  const isManual = !!s.manualMode;
+
+  if (isManual) {
+    const paramPhotos = d.data.paramPhotos || [];
+    if (paramPhotos.length === 0) {
+      await ctx.reply(
+        '❌ *Фото параметров обязательно!*\n\n' +
+        'Модерация должна сверить данные на скриншотах с вашим шаблоном.\n\n' +
+        '⚠️ *Скриншоты должны быть на английском языке!*\n\n' +
+        'Добавьте хотя бы одно фото параметров через кнопку «📸 Фото» → «📋 Фото параметров».',
+        { parse_mode: 'Markdown' }
+      );
+      return;
+    }
+  }
+
+  // ✅ Пропуск проверки для верифицированного шаблона
+  let skipVerification = false;
+  if (isManual) {
+    try {
+      const verified = await templateService.findVerifiedMatch(ctx.from.id, d.data, d.category);
+      if (verified) {
+        skipVerification = true;
+        console.log(`✅ Найден верифицированный шаблон #${verified._id} — пропускаем проверку`);
+      }
+    } catch (e) {
+      console.error('Template check error:', e.message);
+    }
+  }
+
+  if (skipVerification) {
+    try {
+      const auction = await auctionService.approveAuction(d._id, 0);
+
+      try {
+        await ctx.telegram.sendMessage(
+          config.ADMIN_CHAT_ID,
+          `✅ *Аукцион опубликован автоматически (по шаблону).*\n\n` +
+          `🆔 ID: #${d._id.toString().slice(-6)}\n` +
+          `👤 Продавец: @${ctx.from.username || 'нет'} | ${ctx.from.id}\n\n` +
+          `[🔗 Перейти к посту](${auction.channelPostUrl || ''})`,
+          { parse_mode: 'Markdown', disable_web_page_preview: true }
+        );
+      } catch (e) {}
+
+      try {
+        await ctx.telegram.sendMessage(
+          ctx.from.id,
+          `✅ Ваш аукцион опубликован на канале!\n\n${auction.channelPostUrl || ''}`
+        );
+      } catch (e) {}
+
+      const isAdmin = config.ADMIN_IDS.includes(ctx.from.id);
+      await ctx.reply('✅ Опубликовано (по сохранённому шаблону).', keyboards.mainMenuKeyboard(isAdmin));
+      stateManager.clearState(ctx);
+      return;
+    } catch (err) {
+      console.error('Skip-verification publish error:', err);
+      await ctx.reply('⚠️ Не удалось опубликовать автоматически. Отправляю на проверку.');
+    }
+  }
+
+  await sendToAdminChat(ctx, d, isManual);
+  await auctionService.submitForReview(d._id);
+
+  if (isManual) {
+    d.data.isManualFill = true;
+    await d.save();
+  }
+
+  const isAdmin = config.ADMIN_IDS.includes(ctx.from.id);
+  await ctx.reply('✅ Отправлено на проверку.', keyboards.mainMenuKeyboard(isAdmin));
+  stateManager.clearState(ctx);
+});
+
+bot.action('action_cancel', async (ctx) => {
+  await ctx.answerCbQuery();
+  const s = stateManager.getState(ctx);
+  if (s?.draftId) await auctionService.cancelDraft(s.draftId);
+  await safeDeleteCurrentMessage(ctx);
+  const isAdmin = config.ADMIN_IDS.includes(ctx.from.id);
+  await ctx.reply('Создание отменено.', keyboards.mainMenuKeyboard(isAdmin));
+  stateManager.clearState(ctx);
+});
+
+bot.action(/^fix_draft_(.+)$/, async (ctx) => {
+  const draftId = ctx.match[1];
+  const d = await AuctionDraft.findById(draftId);
+  await ctx.answerCbQuery();
+  await ctx.deleteMessage();
+  if (!d) { await ctx.reply('❌ Черновик не найден'); return; }
+  if (d.status !== 'needs_revision') { await ctx.reply('❌ Не требует доработки'); return; }
+  d.status = 'draft';
+  d.revisionComment = null;
+  await d.save();
+  stateManager.createAuctionState(ctx, d.category);
+  stateManager.updateState(ctx, { draftId: d._id, category: d.category, manualMode: true });
+  await showAuctionTemplate(ctx, d.category, d, ctx.from.id);
+  await ctx.reply('🔧 Внесите изменения и нажмите "Опубликовать".');
+});
