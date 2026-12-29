@@ -59,4 +59,4 @@ module.exports = (bot) => {
   return { showDraftsList };
 };
 
-module.exports.showDraftsList
+module.exports.showDraftsList = showDraftsList;
