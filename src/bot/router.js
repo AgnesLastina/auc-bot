@@ -1,13 +1,9 @@
 // src/bot/router.js
-// Полноценный роутер для FSM-сценария /create.
-// Использует AuctionFSM из ../fsm/auction.fsm (полная версия, без ./state).
-
 const { AuctionFSM } = require('../fsm/auction.fsm');
 
 function router(bot) {
   console.log('📡 Router loaded');
 
-  // START
   bot.start(async (ctx) => {
     console.log('START triggered');
     return ctx.reply(
@@ -18,13 +14,11 @@ function router(bot) {
     );
   });
 
-  // CREATE
   bot.command('create', async (ctx) => {
     console.log('CREATE triggered');
     return AuctionFSM.start(ctx);
   });
 
-  // TEXT FSM
   bot.on('text', async (ctx, next) => {
     const text = ctx.message?.text;
     if (!text) return next();
@@ -34,7 +28,6 @@ function router(bot) {
     return AuctionFSM.handleText(ctx);
   });
 
-  // CALLBACK FSM
   bot.on('callback_query', async (ctx, next) => {
     const data = ctx.callbackQuery?.data || '';
     if (
