@@ -12,7 +12,7 @@ console.log('=== Starting Horse Auction Bot ===');
 try { require('./bot/commands/start'); console.log('✅ start.js loaded'); } catch (e) { console.error('❌ start.js:', e.message); }
 try { require('./bot/handlers/admin'); console.log('✅ admin.js loaded'); } catch (e) { console.error('❌ admin.js:', e.message); }
 try { require('./bot/handlers/bids'); console.log('✅ bids.js loaded'); } catch (e) { console.error('❌ bids.js:', e.message); }
-try { require('./bot/handlers/horseParams'); console.log('✅ horseParams.js loaded'); } catch (e) { console.error('❌ horseParams.js:', e.message); }
+// horseParams.js не грузим: логика params_ уже в start.js (handleShowParams)
 
 setTimeout(() => {
   console.log('⏳ Загрузка отложенных обработчиков...');
