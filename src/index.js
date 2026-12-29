@@ -1,4 +1,3 @@
-// src/index.js
 const path = require('path');
 const { connectDB } = require('./db/mongo');
 const bot = require('./bot/bot');
@@ -12,7 +11,6 @@ scheduler.setBot(bot);
 
 console.log('=== Starting Horse Auction Bot ===');
 
-// ========== ШАГ 1: Проверка синтаксиса ВСЕГО src/ ==========
 console.log('🔎 Проверка синтаксиса всех файлов src/...');
 const srcDir = __dirname;
 const syntaxOk = preflightCheckDir(srcDir);
@@ -25,7 +23,6 @@ if (!syntaxOk) {
 
 console.log('✅ Синтаксис всех файлов в порядке\n');
 
-// ========== ШАГ 2: Подключение модулей ==========
 console.log('📦 Подключение модулей...');
 
 const load = (label, fn) => {
