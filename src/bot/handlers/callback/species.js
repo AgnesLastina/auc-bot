@@ -2,6 +2,7 @@
 const bot = require('../../bot');
 const stateManager = require('../../../fsm/state.manager');
 const constants = require('../../../utils/constants');
+const AuctionDraft = require('../../../db/models/AuctionDraft');
 const { updateDraftField } = require('../draft.handler');
 const { deleteAndAnswer } = require('../../../utils/telegram-helpers');
 
@@ -56,6 +57,3 @@ bot.action(/^mutation_select_(\d+)$/, async (ctx) => {
   deleteAndAnswer(ctx, `Мутация ${slot}: ${mutation}`).catch(() => {});
   await updateDraftField(ctx, state.draftId, { mutations: str });
 });
-
-// ВАЖНО: в species.js используется AuctionDraft — добавим импорт
-const AuctionDraft = require('../../../db/models/AuctionDraft');
