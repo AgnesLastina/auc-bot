@@ -1,21 +1,18 @@
 // src/utils/preflight.js
 // Проверка синтаксиса JS-файлов перед require().
 // Ловит то же, что ловит require (CommonJS-обёртка), + невидимые символы.
-// Показывает файл, строку, колонку и фрагмент кода с подсветкой.
 
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const Module = require('module');
 
-// ============ ЦВЕТА ============
 function color(code, text) {
   const enabled = process.stdout.isTTY && !process.env.NO_COLOR;
   if (!enabled) return text;
   return `\x1b[${code}m${text}\x1b[0m`;
 }
 
-// ============ ПАРСИНГ СТЕКА ============
 function parseStackLocation(err) {
   const stack = err.stack || '';
   const re = /([^\s()]+\.js):(\d+)(?::(\d+))?/g;
@@ -30,7 +27,6 @@ function parseStackLocation(err) {
   return null;
 }
 
-// ============ ФРАГМЕНТ КОДА С ПОДСВЕТКОЙ ============
 function formatSnippet(filePath, line, column) {
   try {
     const src = fs.readFileSync(filePath, 'utf8');
@@ -60,7 +56,6 @@ function formatSnippet(filePath, line, column) {
   }
 }
 
-// ============ ПОДСКАЗКИ ============
 function hintFor(err) {
   const msg = err.message || '';
   if (msg.includes("Unexpected token '}'")) return 'лишняя закрывающая скобка } или пропущена открывающая {';
@@ -76,7 +71,6 @@ function hintFor(err) {
   return '';
 }
 
-// ============ ПРОВЕРКА НЕВИДИМЫХ СИМВОЛОВ ============
 const INVISIBLE = [
   { code: 0xFEFF, name: 'BOM' },
   { code: 0x200B, name: 'ZERO-WIDTH SPACE' },
@@ -95,7 +89,6 @@ function findInvisibleChars(code) {
     const ch = code.charCodeAt(i);
     for (const inv of INVISIBLE) {
       if (ch === inv.code) {
-        // BOM в самом начале файла — нормально
         if (inv.code === 0xFEFF && i === 0) continue;
         found.push({ index: i, code: ch, name: inv.name });
         break;
@@ -131,15 +124,11 @@ function formatInvisibleReport(filePath, code, chars) {
   return out.join('\n');
 }
 
-// ============ СИНТАКСИЧЕСКАЯ ПРОВЕРКА (как require) ============
 function checkSyntax(code, abs) {
-  // Module.wrap оборачивает код в CommonJS-обёртку так же, как require(),
-  // но мы только компилируем (vm.Script), не выполняем.
   const wrapped = Module.wrap(code);
   new vm.Script(wrapped, { filename: abs });
 }
 
-// ============ ОСНОВНАЯ ПРОВЕРКА ФАЙЛА ============
 function preflightCheck(filePath) {
   const abs = path.resolve(filePath);
 
@@ -154,12 +143,10 @@ function preflightCheck(filePath) {
     return { ok: false, message: `${color('31', '❌')} не удалось прочитать ${path.relative(process.cwd(), abs)}: ${e.message}` };
   }
 
-  // Убираем BOM в начале файла (это нормально)
   if (code.charCodeAt(0) === 0xFEFF) code = code.slice(1);
 
   const rel = path.relative(process.cwd(), abs);
 
-  // 1) Невидимые символы
   const invisible = findInvisibleChars(code);
   if (invisible.length > 0) {
     const report = formatInvisibleReport(abs, code, invisible);
@@ -169,20 +156,14 @@ function preflightCheck(filePath) {
     };
   }
 
-  // 2) Синтаксис в CommonJS-обёртке
   try {
     checkSyntax(code, abs);
     return { ok: true };
   } catch (err) {
     const loc = parseStackLocation(err);
-    // При Module.wrap номера строк сдвигаются на +1 (обёртка занимает строку),
-    // поэтому корректируем: если строка > 1 — вычитаем 1.
     let line = loc?.line || 1;
     let column = loc?.column || 1;
 
-    // Учитываем сдвиг из-за обёртки (Module.wrap добавляет префикс в ту же строку,
-    // но V8 обычно указывает строку уже относительно wrapped-кода — без сдвига).
-    // На всякий случай: если строка указывает на 1 больше, чем есть в файле — корректируем.
     const totalLines = code.split(/\r?\n/).length;
     if (line > totalLines) line = totalLines;
 
@@ -199,7 +180,6 @@ function preflightCheck(filePath) {
   }
 }
 
-// ============ БЕЗОПАСНЫЙ REQUIRE ============
 function safeRequire(modulePath) {
   let resolved;
   try {
@@ -233,7 +213,6 @@ function safeRequire(modulePath) {
   }
 }
 
-// ============ ПРОВЕРКА ПАПКИ ============
 function preflightCheckDir(dir) {
   const abs = path.resolve(dir);
   if (!fs.existsSync(abs)) {
