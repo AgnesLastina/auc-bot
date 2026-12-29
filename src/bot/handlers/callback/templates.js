@@ -94,4 +94,12 @@ module.exports = (bot) => {
     stateManager.addTempMessage(ctx, msg.message_id);
   });
 
-  bot.action(/^template_delete_confirm_(.+)$
+  bot.action(/^template_delete_confirm_(.+)$/, async (ctx) => {
+    await ctx.answerCbQuery('Удалено');
+    await templateService.deleteTemplate(ctx.match[1], ctx.from.id);
+    try { await ctx.deleteMessage(); } catch (e) {}
+    await showTemplatesList(ctx, ctx.from.id);
+  });
+
+  return { showTemplatesList };
+};
