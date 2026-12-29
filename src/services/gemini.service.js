@@ -6,32 +6,28 @@ const { SocksProxyAgent } = require('socks-proxy-agent');
 const logger = require('../utils/logger');
 
 // ============ НАСТРОЙКИ ТАЙМАУТОВ ============
-const ATTEMPT_TIMEOUT_MS = parseInt(process.env.OCR_ATTEMPT_TIMEOUT_MS || '45000', 10); // 45 сек на модель
-const TOTAL_OCR_TIMEOUT_MS = parseInt(process.env.OCR_TOTAL_TIMEOUT_MS || '120000', 10); // 120 сек на весь OCR
-const DOWNLOAD_TIMEOUT_MS = parseInt(process.env.OCR_DOWNLOAD_TIMEOUT_MS || '20000', 10); // 20 сек на скачивание
+const ATTEMPT_TIMEOUT_MS = parseInt(process.env.OCR_ATTEMPT_TIMEOUT_MS || '25000', 10);
+const TOTAL_OCR_TIMEOUT_MS = parseInt(process.env.OCR_TOTAL_TIMEOUT_MS || '120000', 10);
+const DOWNLOAD_TIMEOUT_MS = parseInt(process.env.OCR_DOWNLOAD_TIMEOUT_MS || '20000', 10);
 
 // ============ GEMINI SETUP ============
 const gemini = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-// Порядок оставили как был (для логов/приоритета при равном времени),
-// но теперь ВСЕ модели запускаются параллельно.
+// ✅ Только реально существующие модели (по официальной документации)
 const GEMINI_MODELS = [
   'gemini-3.6-flash',
-  'gemini-3.5-flash',
-  'gemini-3.6-flash-lite',
-  'gemini-3.5-flash-lite',
-  'gemini-3.6-pro'
+  'gemini-3.5-flash-lite'
 ];
 
 // ============ NVIDIA NIM SETUP ============
 const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || null;
 const NVIDIA_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 
+// ✅ Только доступные VLM-модели (Llama 3.2 vision — EOL)
 const NVIDIA_MODELS = [
-  'nvidia/cosmos3-nano-reasoner',
-  'meta/llama-3.2-90b-vision-instruct',
-  'microsoft/phi-3.5-vision-instruct',
-  'meta/llama-3.2-11b-vision-instruct'
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+  'meta/llama-4-maverick-17b-128e-instruct',
+  'meta/llama-4-scout-17b-16e-instruct'
 ];
 
 // ============ PROXY ============
@@ -94,12 +90,11 @@ async function downloadImage(telegram, fileId) {
 }
 
 async function downloadImages(telegram, fileIds) {
-  // Параллельно скачиваем все фото — быстрее
   const buffers = await Promise.all(fileIds.map(id => downloadImage(telegram, id)));
   return buffers;
 }
 
-// ============ GEMINI CALL (одна модель, с ретраями) ============
+// ============ GEMINI CALL ============
 async function tryGeminiModel(payload, modelName, maxAttempts = 2) {
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -120,9 +115,6 @@ async function tryGeminiModel(payload, modelName, maxAttempts = 2) {
   throw lastError;
 }
 
-// ============ GEMINI RACE ============
-// Запускает ВСЕ модели параллельно.
-// Возвращает первый валидный ответ (прошедший validator) или бросает ошибку.
 async function callGeminiRace(payload, validator) {
   const start = Date.now();
   let resolved = false;
@@ -139,7 +131,6 @@ async function callGeminiRace(payload, validator) {
       const text = response?.text || '';
       if (!text) throw new Error('empty response');
 
-      // Проверяем, что это валидный JSON и он проходит validator (если задан)
       const clean = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
       const parsed = JSON.parse(clean);
       if (validator && !validator(parsed)) {
@@ -161,7 +152,6 @@ async function callGeminiRace(payload, validator) {
   try {
     return await Promise.any(tasks);
   } catch (aggregateError) {
-    // Все модели упали
     const errors = aggregateError?.errors || [];
     const summary = errors.map(e => e.message).join('; ');
     logger.error(`Gemini race: all models failed. ${summary}`);
@@ -169,7 +159,7 @@ async function callGeminiRace(payload, validator) {
   }
 }
 
-// ============ NVIDIA CALL (одна модель, с ретраями) ============
+// ============ NVIDIA CALL ============
 async function tryNvidiaModel(messages, modelName, maxAttempts = 2, abortSignal = null) {
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -211,7 +201,6 @@ async function tryNvidiaModel(messages, modelName, maxAttempts = 2, abortSignal 
   throw lastError;
 }
 
-// ============ NVIDIA RACE ============
 async function callNvidiaRace(messages, validator) {
   if (!NVIDIA_API_KEY) {
     throw new Error('NVIDIA_API_KEY is not set');
@@ -244,7 +233,6 @@ async function callNvidiaRace(messages, validator) {
       if (!resolved) {
         resolved = true;
         logger.info(`🏆 NVIDIA WINNER: ${modelName} (${elapsed(modelStart)}, total ${elapsed(start)})`);
-        // Отменяем остальные запросы
         for (const c of controllers) {
           if (!c.signal.aborted && c !== controller) {
             try { c.abort(); } catch (e) {}
@@ -294,8 +282,6 @@ function buildGeminiPayload(prompt, base64Images) {
 }
 
 // ============ VALIDATOR ============
-// Проверяем, что ответ — объект с хотя бы одним ожидаемым полем.
-// Это отсекает пустые/битые ответы, чтобы race не «выиграл» мусор.
 function makeValidator(category) {
   return (parsed) => {
     if (!parsed || typeof parsed !== 'object') return false;
@@ -397,7 +383,7 @@ async function extractAllData(imageBuffers, category = 'horse') {
   let parsedData = null;
   let provider = null;
 
-  // 1. Пробуем Gemini (параллельная гонка моделей)
+  // 1. Пробуем Gemini
   try {
     const payload = buildGeminiPayload(prompt, base64Images);
     const result = await callGeminiRace(payload, validator);
@@ -407,7 +393,7 @@ async function extractAllData(imageBuffers, category = 'horse') {
   } catch (geminiError) {
     logger.warn(`Gemini failed entirely: ${geminiError.message}`);
 
-    // 2. Пробуем NVIDIA (параллельная гонка моделей)
+    // 2. Пробуем NVIDIA
     try {
       const messages = buildNvidiaMessages(prompt, base64Images);
       const result = await callNvidiaRace(messages, validator);
@@ -424,7 +410,6 @@ async function extractAllData(imageBuffers, category = 'horse') {
   console.log(rawText);
   console.log('===============');
 
-  // Общий таймаут на весь OCR (страховка)
   if (Date.now() - startedAt > TOTAL_OCR_TIMEOUT_MS) {
     logger.warn(`OCR total time exceeded ${TOTAL_OCR_TIMEOUT_MS}ms, but we have a response — returning it`);
   }
@@ -492,7 +477,6 @@ module.exports = {
   extractMutationSlots,
   downloadImage,
   downloadImages,
-  // Экспортируем для тестов/настройки
   ATTEMPT_TIMEOUT_MS,
   TOTAL_OCR_TIMEOUT_MS,
   DOWNLOAD_TIMEOUT_MS
