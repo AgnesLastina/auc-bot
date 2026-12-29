@@ -1,24 +1,41 @@
-const state = require('./state');
+// src/fsm/auction.fsm.js
+// Полноценная FSM для простого сценария создания аукциона (title/price/description).
+// Использует собственный in-memory Map, чтобы не зависеть от несуществующего ./state.
+// Если в проекте используется state.manager.js — этот файл всё равно безопасен:
+// он не конфликтует с ним, т.к. хранит состояние в своём Map по userId.
 
 class AuctionFSM {
+  constructor() {
+    this.sessions = new Map(); // userId -> { title, price, description, editing }
+  }
 
-  static start(ctx) {
+  _get(userId) {
+    return this.sessions.get(userId) || null;
+  }
+
+  _set(userId, session) {
+    this.sessions.set(userId, session);
+  }
+
+  _delete(userId) {
+    this.sessions.delete(userId);
+  }
+
+  start(ctx) {
     const userId = ctx.from.id;
-
     const session = {
       title: null,
       price: null,
-      description: null
+      description: null,
+      editing: null
     };
-
-    state.set(userId, session);
-
-    return AuctionFSM.render(ctx);
+    this._set(userId, session);
+    return this.render(ctx);
   }
 
-  static render(ctx) {
+  render(ctx) {
     const userId = ctx.from.id;
-    const data = state.get(userId);
+    const data = this._get(userId) || { title: null, price: null, description: null };
 
     const text =
 `📦 <b>Создание аукциона</b>
@@ -42,25 +59,23 @@ class AuctionFSM {
     });
   }
 
-  static async handleText(ctx) {
+  async handleText(ctx) {
     const userId = ctx.from.id;
-    const session = state.get(userId);
+    const session = this._get(userId);
 
     if (!session || !session.editing) return;
 
     const text = ctx.message.text;
-
     session[session.editing] = text;
     session.editing = null;
+    this._set(userId, session);
 
-    state.set(userId, session);
-
-    return AuctionFSM.render(ctx);
+    return this.render(ctx);
   }
 
-  static async handleCallback(ctx) {
+  async handleCallback(ctx) {
     const userId = ctx.from.id;
-    const session = state.get(userId);
+    const session = this._get(userId);
 
     if (!session) return;
 
@@ -71,16 +86,25 @@ class AuctionFSM {
     if (action === 'edit_description') session.editing = 'description';
 
     if (action === 'publish') {
-      state.delete(userId);
+      this._delete(userId);
       return ctx.editMessageText('✅ Аукцион опубликован');
     }
 
-    state.set(userId, session);
-
+    this._set(userId, session);
     await ctx.answerCbQuery();
-
     return ctx.reply('✍️ Введите значение:');
   }
 }
 
-module.exports = { AuctionFSM };
+// Экспортируем и класс, и singleton-инстанс (router.js использует static-подобные вызовы)
+const instance = new AuctionFSM();
+
+module.exports = {
+  AuctionFSM: {
+    start: (ctx) => instance.start(ctx),
+    render: (ctx) => instance.render(ctx),
+    handleText: (ctx) => instance.handleText(ctx),
+    handleCallback: (ctx) => instance.handleCallback(ctx)
+  },
+  instance
+};
