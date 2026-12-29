@@ -5,64 +5,21 @@ const bot = require('./bot/bot');
 const logger = require('./utils/logger');
 const scheduler = require('./services/scheduler.service');
 const auctionService = require('./services/auction.service');
-const { preflightCheck, preflightCheckDir, safeRequire } = require('./utils/preflight');
+const { preflightCheckDir, safeRequire } = require('./utils/preflight');
 
 auctionService.setBot(bot);
 scheduler.setBot(bot);
 
 console.log('=== Starting Horse Auction Bot ===');
 
-// ========== ШАГ 1: Проверка синтаксиса всех ключевых файлов ==========
-console.log('🔎 Проверка синтаксиса файлов...');
+// ========== ШАГ 1: Проверка синтаксиса ВСЕГО src/ ==========
+console.log('🔎 Проверка синтаксиса всех файлов src/...');
+const srcDir = __dirname;
+const syntaxOk = preflightCheckDir(srcDir);
 
-const SYNTAX_CHECK_FILES = [
-  './bot/commands/start.js',
-  './bot/handlers/admin.js',
-  './bot/handlers/bids.js',
-  './bot/handlers/message.js',
-  './bot/handlers/drafts.js',
-  './bot/handlers/templates.js',
-  './bot/handlers/draft.handler.js',
-  './bot/handlers/photo.handler.js',
-  './bot/handlers/ocrPreview.js',
-  './bot/handlers/callback/index.js',
-  './bot/handlers/callback/constants.js',
-  './bot/handlers/callback/template.js',
-  './bot/handlers/callback/params.js',
-  './bot/handlers/callback/category.js',
-  './bot/handlers/callback/ocr.js',
-  './bot/handlers/callback/photos.js',
-  './bot/handlers/callback/pagination.js',
-  './bot/handlers/callback/species.js',
-  './bot/handlers/callback/accessory-potion.js',
-  './bot/handlers/callback/mutations.js',
-  './bot/handlers/callback/horse-edit.js',
-  './bot/handlers/callback/accessory-edit.js',
-  './bot/handlers/callback/common-fields.js',
-  './bot/handlers/callback/template-save.js',
-  './bot/handlers/callback/publish.js',
-  './bot/handlers/callback/admin-send.js',
-  './bot/handlers/callback/verification.js'
-];
-
-let syntaxErrors = 0;
-for (const rel of SYNTAX_CHECK_FILES) {
-  const abs = path.resolve(__dirname, rel);
-  const res = preflightCheck(abs);
-  if (!res.ok) {
-    syntaxErrors++;
-    console.error(res.message);
-  }
-}
-
-// Дополнительно — проверяем всю папку callback/ (на случай лишних файлов)
-console.log('🔎 Проверка папки callback/...');
-const cbDirOk = preflightCheckDir(path.resolve(__dirname, 'bot/handlers/callback'));
-if (!cbDirOk) syntaxErrors++;
-
-if (syntaxErrors > 0) {
-  console.error(`\n❌ Найдено синтаксических ошибок: ${syntaxErrors}`);
-  console.error('⛔ Запуск остановлен. Исправьте файлы выше и перезапустите.\n');
+if (!syntaxOk) {
+  console.error('\n❌ Найдены синтаксические ошибки. Запуск остановлен.');
+  console.error('⛔ Исправьте файлы выше и перезапустите.\n');
   process.exit(1);
 }
 
@@ -78,8 +35,12 @@ const load = (label, fn) => {
   } catch (e) {
     console.error(`❌ ${label}: ${e.message}`);
     if (e.stack) {
-      const first = e.stack.split('\n').find(l => l.includes('.js:'));
-      if (first) console.error(`   ${first.trim()}`);
+      const stackLines = e.stack.split('\n')
+        .map(l => l.trim())
+        .filter(l => l.includes('.js:') && !l.includes('node:internal') && !l.includes('preflight.js'));
+      for (const line of stackLines.slice(0, 3)) {
+        console.error(`   ${line}`);
+      }
     }
   }
 };
@@ -87,7 +48,6 @@ const load = (label, fn) => {
 load('start.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/start.js')));
 load('admin.js', () => safeRequire(path.resolve(__dirname, 'bot/handlers/admin.js')));
 load('bids.js', () => safeRequire(path.resolve(__dirname, 'bot/handlers/bids.js')));
-// horseParams.js не грузим: логика params_ уже в start.js (handleShowParams)
 
 setTimeout(() => {
   console.log('⏳ Загрузка отложенных обработчиков...');
