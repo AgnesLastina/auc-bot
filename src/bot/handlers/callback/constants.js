@@ -1,7 +1,6 @@
 // src/bot/handlers/callback/constants.js
-const constants = require('../../utils/constants');
+const constants = require('../../../utils/constants');
 
-// Конфиги для пагинации
 const PAGE_CONFIGS = {
   'species_select': { items: constants.HORSE_SPECIES, title: 'Выберите вид:', backAction: 'species_select_back' },
   'size_select': { items: constants.HORSE_SIZES, title: 'Выберите рост:', backAction: 'edit_back' },
@@ -13,7 +12,6 @@ const PAGE_CONFIGS = {
   'accessory_theme_select': { items: constants.ACCESSORY_THEMES, title: 'Выберите тему:', backAction: 'edit_back' }
 };
 
-// Конфиги для алфавитного фильтра
 const ALPHABET_CONFIGS = {
   'species': { items: constants.HORSE_SPECIES, title: 'Виды лошадей' },
   'wings': { items: constants.WINGS, title: 'Крылья' },
