@@ -5,6 +5,7 @@ const config = require('../../config');
 const { Markup } = require('telegraf');
 const moment = require('moment');
 const { deleteMessages } = require('../../utils/telegram-helpers');
+const { showAuctionTemplate } = require('./callback');
 
 async function showDraftsList(ctx, userId) {
   const drafts = await AuctionDraft.find({ userId, status: { $in: ['draft', 'needs_revision'] } }).sort({ createdAt: -1 }).limit(20);
@@ -42,7 +43,6 @@ module.exports = (bot) => {
     try { await ctx.deleteMessage(); } catch (e) {}
     stateManager.createAuctionState(ctx, draft.category);
     stateManager.updateState(ctx, { draftId: draft._id, category: draft.category, manualMode: draft.data.isManualFill || false });
-    const { showAuctionTemplate } = require('./callback')(bot);
     await showAuctionTemplate(ctx, draft.category, draft, ctx.from.id);
   });
   bot.action(/^draft_delete_(.+)$/, async (ctx) => {
@@ -55,6 +55,8 @@ module.exports = (bot) => {
   });
   bot.action('draft_new', async (ctx) => { await ctx.answerCbQuery(); try { await ctx.deleteMessage(); } catch (e) {} const msg = await ctx.reply('Выберите категорию нового аукциона:', keyboards.categoryKeyboard()); stateManager.addTempMessage(ctx, msg.message_id); });
   bot.action('draft_close', async (ctx) => { await ctx.answerCbQuery(); try { await ctx.deleteMessage(); } catch (e) {} await ctx.reply('📋 Главное меню', keyboards.mainMenuKeyboard(config.ADMIN_IDS.includes(ctx.from.id))); });
-  
+
   return { showDraftsList };
 };
+
+module.exports.showDraftsList
