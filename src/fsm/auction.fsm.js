@@ -1,34 +1,16 @@
 // src/fsm/auction.fsm.js
-// Полноценная FSM для простого сценария создания аукциона (title/price/description).
-// Использует собственный in-memory Map, чтобы не зависеть от несуществующего ./state.
-// Если в проекте используется state.manager.js — этот файл всё равно безопасен:
-// он не конфликтует с ним, т.к. хранит состояние в своём Map по userId.
-
 class AuctionFSM {
   constructor() {
-    this.sessions = new Map(); // userId -> { title, price, description, editing }
+    this.sessions = new Map();
   }
 
-  _get(userId) {
-    return this.sessions.get(userId) || null;
-  }
-
-  _set(userId, session) {
-    this.sessions.set(userId, session);
-  }
-
-  _delete(userId) {
-    this.sessions.delete(userId);
-  }
+  _get(userId) { return this.sessions.get(userId) || null; }
+  _set(userId, session) { this.sessions.set(userId, session); }
+  _delete(userId) { this.sessions.delete(userId); }
 
   start(ctx) {
     const userId = ctx.from.id;
-    const session = {
-      title: null,
-      price: null,
-      description: null,
-      editing: null
-    };
+    const session = { title: null, price: null, description: null, editing: null };
     this._set(userId, session);
     return this.render(ctx);
   }
@@ -62,7 +44,6 @@ class AuctionFSM {
   async handleText(ctx) {
     const userId = ctx.from.id;
     const session = this._get(userId);
-
     if (!session || !session.editing) return;
 
     const text = ctx.message.text;
@@ -76,7 +57,6 @@ class AuctionFSM {
   async handleCallback(ctx) {
     const userId = ctx.from.id;
     const session = this._get(userId);
-
     if (!session) return;
 
     const action = ctx.callbackQuery.data;
@@ -96,7 +76,6 @@ class AuctionFSM {
   }
 }
 
-// Экспортируем и класс, и singleton-инстанс (router.js использует static-подобные вызовы)
 const instance = new AuctionFSM();
 
 module.exports = {
