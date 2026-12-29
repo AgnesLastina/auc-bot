@@ -5,6 +5,7 @@ const stateManager = require('../../../fsm/state.manager');
 const auctionKeyboards = require('../../keyboards/auction');
 const AuctionDraft = require('../../../db/models/AuctionDraft');
 const User = require('../../../db/models/User');
+const constants = require('../../../utils/constants');
 const { Markup } = require('telegraf');
 const { formatHorseTemplate } = require('../../../utils/helpers');
 
@@ -99,7 +100,5 @@ async function showMutationSearchMenu(ctx) {
 bot.action('mutation_select_back', async (ctx) => { await ctx.answerCbQuery(); await safeDeleteCurrentMessage(ctx); await showMutationSlotMenu(ctx); });
 bot.action('edit_mutations', async (ctx) => { await ctx.answerCbQuery(); await showMutationSlotMenu(ctx); });
 bot.action('show_full_mutations', async (ctx) => { await ctx.answerCbQuery(); try { await ctx.editMessageText('Выберите мутацию:', auctionKeyboards.listKeyboard(constants.MUTATIONS, 'mutation_select', 'mutation_select_back', 0)); } catch (e) { const msg = await ctx.reply('Выберите мутацию:', auctionKeyboards.listKeyboard(constants.MUTATIONS, 'mutation_select', 'mutation_select_back', 0)); stateManager.addTempMessage(ctx, msg.message_id); } });
-
-const constants = require('../../../utils/constants');
 
 module.exports = { showMutationSlotMenu, showMutationSearchMenu, getAvailableSlots };
