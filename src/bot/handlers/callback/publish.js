@@ -40,7 +40,6 @@ bot.action('action_publish', async (ctx) => {
     }
   }
 
-  // ✅ Пропуск проверки для верифицированного шаблона
   let skipVerification = false;
   if (isManual) {
     try {
@@ -105,22 +104,4 @@ bot.action('action_cancel', async (ctx) => {
   if (s?.draftId) await auctionService.cancelDraft(s.draftId);
   await safeDeleteCurrentMessage(ctx);
   const isAdmin = config.ADMIN_IDS.includes(ctx.from.id);
-  await ctx.reply('Создание отменено.', keyboards.mainMenuKeyboard(isAdmin));
-  stateManager.clearState(ctx);
-});
-
-bot.action(/^fix_draft_(.+)$/, async (ctx) => {
-  const draftId = ctx.match[1];
-  const d = await AuctionDraft.findById(draftId);
-  await ctx.answerCbQuery();
-  await ctx.deleteMessage();
-  if (!d) { await ctx.reply('❌ Черновик не найден'); return; }
-  if (d.status !== 'needs_revision') { await ctx.reply('❌ Не требует доработки'); return; }
-  d.status = 'draft';
-  d.revisionComment = null;
-  await d.save();
-  stateManager.createAuctionState(ctx, d.category);
-  stateManager.updateState(ctx, { draftId: d._id, category: d.category, manualMode: true });
-  await showAuctionTemplate(ctx, d.category, d, ctx.from.id);
-  await ctx.reply('🔧 Внесите изменения и нажмите "Опубликовать".');
-});
+  await ctx.reply
