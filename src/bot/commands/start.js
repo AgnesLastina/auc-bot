@@ -1,3 +1,4 @@
+// src/bot/commands/start.js
 const bot = require('../bot');
 const auctionService = require('../../services/auction.service');
 const settingsService = require('../../services/settings.service');
@@ -42,6 +43,75 @@ bot.use(async (ctx, next) => {
   return next();
 });
 
+// ============ РАСШИРЕННЫЙ handleShowParams (из horseParams.js) ============
+async function handleShowParams(ctx, auctionId) {
+  try {
+    let auction = await Auction.findById(auctionId);
+    if (!auction) auction = await AuctionDraft.findById(auctionId);
+    if (!auction) {
+      await ctx.reply('❌ Аукцион не найден');
+      return;
+    }
+
+    const allPhotos = auction.allPhotos || auction.photos || auction.data?.paramPhotos || [];
+
+    if (allPhotos.length === 0) {
+      await ctx.reply('❌ Для этой лошади нет дополнительных фото параметров');
+      return;
+    }
+
+    const user = await User.findOne({ telegramId: auction.userId });
+    const sellerInfo = user ? `@${user.username || 'нет'}` : 'неизвестен';
+
+    await ctx.reply(
+      '📋 <b>Параметры лошади</b>\n\n' +
+      `🐴 Вид: ${auction.data?.species || 'Не указан'}\n` +
+      `📏 Рост: ${auction.data?.size || 'Не указан'}\n` +
+      `🚻 Пол: ${auction.data?.gender || 'Не указан'}\n` +
+      `🪽 Крылья: ${auction.data?.wings || 'нет'}\n` +
+      `🧬 Мутации: ${auction.data?.mutations || 'нет'}\n` +
+      `👑 Элдер: ${auction.data?.elder || 'нет'}\n\n` +
+      `👤 Продавец: ${sellerInfo}\n\n` +
+      `📸 Ниже представлены фото параметров:`,
+      { parse_mode: 'HTML' }
+    );
+
+    // Если фото параметров лежат отдельно в paramPhotos — берём их,
+    // иначе (старый формат allPhotos, где первое — основное) отрезаем первое.
+    const paramsPhotos = (auction.data?.paramPhotos && auction.data.paramPhotos.length > 0)
+      ? auction.data.paramPhotos
+      : allPhotos.slice(1);
+
+    if (paramsPhotos.length === 1) {
+      await ctx.replyWithPhoto(paramsPhotos[0]);
+    } else if (paramsPhotos.length > 1) {
+      const mediaGroup = paramsPhotos.map((photo, index) => ({
+        type: 'photo',
+        media: photo,
+        caption: index === 0 ? `📸 Фото параметров лошади (${paramsPhotos.length} шт.)` : ''
+      }));
+      await ctx.replyWithMediaGroup(mediaGroup);
+    }
+
+    if (auction.channelPostUrl) {
+      await ctx.reply(
+        '🔗 Нажмите кнопку ниже, чтобы перейти к аукциону:',
+        {
+          reply_markup: {
+            inline_keyboard: [[
+              { text: '🔗 Перейти к аукциону', url: auction.channelPostUrl }
+            ]]
+          }
+        }
+      );
+    }
+  } catch (error) {
+    console.error('Horse params error:', error);
+    await ctx.reply('❌ Ошибка при загрузке параметров');
+  }
+}
+
+// ============ START ============
 bot.start(async (ctx) => {
   const userId = ctx.from.id;
   const payload = ctx.startPayload;
@@ -381,17 +451,6 @@ bot.on('text', async (ctx, next) => {
   await replyWithKeyboard(ctx, '✅ Жалоба отправлена.');
 });
 
-async function handleShowParams(ctx, auctionId) {
-  try {
-    let a = await Auction.findById(auctionId) || await AuctionDraft.findById(auctionId);
-    if (!a) return replyWithKeyboard(ctx, '❌ Не найден');
-    const photos = a.data?.paramPhotos || [];
-    if (!photos.length) return replyWithKeyboard(ctx, '❌ Нет фото параметров');
-    await ctx.reply('📋 *Фото параметров:*', { parse_mode: 'Markdown' });
-    await ctx.telegram.sendMediaGroup(ctx.chat.id, photos.map(f => ({ type: 'photo', media: f })));
-  } catch (e) { await replyWithKeyboard(ctx, '❌ Ошибка'); }
-}
-
 bot.command('reset_all', async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply('⛔ Отказано');
   await ctx.reply('⚠️ *ВНИМАНИЕ!*\n\nУдалить все аукционы и черновики?', { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('✅ Да', 'confirm_reset_all')], [Markup.button.callback('❌ Нет', 'cancel_reset')]]) });
@@ -419,3 +478,5 @@ bot.command('reset_auctions', async (ctx) => {
   const r = await Auction.deleteMany({});
   await ctx.reply(`✅ Удалено аукционов: ${r.deletedCount}`);
 });
+
+module.exports = { handleShowParams, replyWithKeyboard, getAdminPanelText };
