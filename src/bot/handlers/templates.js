@@ -7,6 +7,7 @@ const config = require('../../config');
 const { Markup } = require('telegraf');
 const moment = require('moment');
 const { deleteMessages } = require('../../utils/telegram-helpers');
+const { showAuctionTemplate } = require('./callback');
 
 async function showTemplatesList(ctx, userId) {
   const templates = await templateService.listUserTemplates(userId);
@@ -44,7 +45,6 @@ module.exports = (bot) => {
     await templateService.touchTemplate(template._id, ctx.from.id);
     stateManager.createAuctionState(ctx, template.category);
     stateManager.updateState(ctx, { draftId: draft._id, category: template.category, manualMode: true, templateId: template._id });
-    const { showAuctionTemplate } = require('./callback')(bot);
     const freshDraft = await AuctionDraft.findById(draft._id);
     await showAuctionTemplate(ctx, freshDraft.category, freshDraft, ctx.from.id);
   });
@@ -79,6 +79,8 @@ module.exports = (bot) => {
   });
 
   bot.action(/^template_delete_confirm_(.+)$/, async (ctx) => { await ctx.answerCbQuery('Удалено'); await templateService.deleteTemplate(ctx.match[1], ctx.from.id); try { await ctx.deleteMessage(); } catch (e) {} await showTemplatesList(ctx, ctx.from.id); });
-  
+
   return { showTemplatesList };
 };
+
+module.exports.showTemplatesList = showTemplatesList;
