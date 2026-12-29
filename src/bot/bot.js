@@ -1,20 +1,16 @@
-﻿const { Telegraf, Markup } = require('telegraf');
+const { Telegraf, Markup } = require('telegraf');
 const LocalSession = require('telegraf-session-local');
 const { SocksProxyAgent } = require('socks-proxy-agent');
 const config = require('../config');
 const logger = require('../utils/logger');
 const User = require('../db/models/User');
 
-// ========== PROXY CONFIG ==========
 const PROXY_URL = process.env.PROXY_URL || null;
-
 const botOptions = {};
 
 if (PROXY_URL) {
   try {
-    botOptions.telegram = {
-      agent: new SocksProxyAgent(PROXY_URL)
-    };
+    botOptions.telegram = { agent: new SocksProxyAgent(PROXY_URL) };
     console.log(`🌐 Using SOCKS5 proxy: ${PROXY_URL.replace(/\/\/.*@/, '//***@')}`);
   } catch (e) {
     console.error('⚠️ Invalid PROXY_URL, running without proxy:', e.message);
@@ -25,10 +21,8 @@ if (PROXY_URL) {
 
 const bot = new Telegraf(config.BOT_TOKEN, botOptions);
 
-// ✅ Настройка polling с retry и увеличенным таймаутом
 bot.telegram.options.agent = botOptions.telegram?.agent;
 
-// Session middleware
 const session = new LocalSession({
   database: 'session.json',
   storage: LocalSession.storageFileAsync
@@ -59,9 +53,7 @@ bot.use(async (ctx, next) => {
         if (user.isAuctionBanned) {
           const allowed = ['/start', '👤 Профиль', '🆘 Поддержка / Спор', '🔔 Настройки уведомлений'];
           const text = ctx.message?.text;
-          if (text && allowed.includes(text)) {
-            return next();
-          }
+          if (text && allowed.includes(text)) return next();
           if (ctx.updateType === 'message') {
             const banUntil = user.auctionBanUntil
               ? '\n⏰ Разбан: ' + require('moment')(user.auctionBanUntil).format('DD.MM.YYYY HH:mm')
@@ -125,14 +117,18 @@ bot.catch((err, ctx) => {
   if (err.code === 'ETIMEDOUT') return;
 
   let msg = 'Произошла ошибка. Попробуйте позже.';
-  if (err.code === 'ETIMEDOUT' || err.message?.includes('ETIMEDOUT')) {
-    msg = '⏳ Сервер временно недоступен.';
-  }
-  if (err.message?.includes('SSL')) {
-    msg = '🔒 Проблема с соединением.';
-  }
+  if (err.code === 'ETIMEDOUT' || err.message?.includes('ETIMEDOUT')) msg = '⏳ Сервер временно недоступен.';
+  if (err.message?.includes('SSL')) msg = '🔒 Проблема с соединением.';
 
   ctx.reply(msg).catch(() => {});
 });
 
+// ========== LAUNCH HELPER ==========
+async function launchBot() {
+  await bot.launch({ dropPendingUpdates: false, allowedUpdates: [] });
+  console.log('🚀 Bot launched via launchBot()');
+  return bot;
+}
+
 module.exports = bot;
+module.exports.launchBot = launchBot;
