@@ -332,4 +332,147 @@ bot.command('status', async (ctx) => {
   if (!isAdmin(ctx)) return replyWithKeyboard(ctx, '⛔ Отказано');
   const health = require('../../services/health.service');
   const s = health.getStatus(), stats = await health.getStats();
-  await replyWithKeyboard(ctx, `📊 *Bot Status*\n\n✅ Status: ${s.healthy ? 'Healthy' : 'Issues'}\n⏱ Uptime: ${s.uptime}\n🗄 DB: ${s.dbConnected ? 'OK' : 'Fail'}\n⚠️ Errors: ${s.errors}\n\n📈 *Stats*\n🟢 Auctions: ${stats.activeAuctions}\n📝 Pending: ${stats.pending
+  await replyWithKeyboard(ctx, `📊 *Bot Status*\n\n✅ Status: ${s.healthy ? 'Healthy' : 'Issues'}\n⏱ Uptime: ${s.uptime}\n🗄 DB: ${s.dbConnected ? 'OK' : 'Fail'}\n⚠️ Errors: ${s.errors}\n\n📈 *Stats*\n🟢 Auctions: ${stats.activeAuctions}\n📝 Pending: ${stats.pendingDrafts}\n🚫 Banned: ${stats.bannedUsers}\n👥 Users: ${stats.totalUsers}`, { parse_mode: 'Markdown' });
+});
+
+bot.hears('🔔 Настройки уведомлений', async (ctx) => {
+  try {
+    const u = await User.findOne({ telegramId: ctx.from.id });
+    const status = u?.notificationsEnabled ? 'включены' : 'выключены';
+    const prev = lastBotMsgId.get(ctx.from.id); if (prev) try { await ctx.telegram.deleteMessage(ctx.chat.id, prev); } catch(e){}
+    const msg = await ctx.reply(`🔔 *Настройки*\n\nТекущий статус: ${status}\n\nВыберите действие:`, { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('✅ Включить', 'notify_on')], [Markup.button.callback('❌ Выключить', 'notify_off')], [Markup.button.callback('❌ Закрыть', 'close_notify')]]) });
+    lastBotMsgId.set(ctx.from.id, msg.message_id);
+  } catch (e) { await replyWithKeyboard(ctx, 'Ошибка.'); }
+});
+
+bot.action('close_notify', async (ctx) => { await ctx.answerCbQuery(); await ctx.deleteMessage(); await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx))); });
+bot.action('notify_on', async (ctx) => { await User.updateOne({ telegramId: ctx.from.id }, { notificationsEnabled: true }); await ctx.answerCbQuery('Включено'); await ctx.deleteMessage(); await replyWithKeyboard(ctx, '🔔 Уведомления *включены*', { parse_mode: 'Markdown' }); });
+bot.action('notify_off', async (ctx) => { await User.updateOne({ telegramId: ctx.from.id }, { notificationsEnabled: false }); await ctx.answerCbQuery('Выключено'); await ctx.deleteMessage(); await replyWithKeyboard(ctx, '🔕 Уведомления *выключены*', { parse_mode: 'Markdown' }); });
+bot.action('back_to_main', async (ctx) => { await ctx.answerCbQuery(); await ctx.deleteMessage(); await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx))); });
+
+bot.hears('🆘 Поддержка / Спор', async (ctx) => {
+  await replyWithKeyboard(ctx, `🆘 Поддержка\n\nПо вопросам пишите:\nt.me/HL_auctions?direct\n\nОпишите ситуацию и приложите ID аукциона.`);
+});
+
+bot.hears('📝 Ожидают проверки', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  const banned = await User.find({ isAuctionBanned: true }).distinct('telegramId');
+  if (banned.length) await AuctionDraft.deleteMany({ userId: { $in: banned }, status: 'pending_review' });
+  const pending = await AuctionDraft.find({ status: 'pending_review' }).sort({ createdAt: -1 }).limit(20);
+  if (!pending.length) return replyWithKeyboard(ctx, 'Нет аукционов на проверке.', keyboards.adminPanelKeyboard());
+  let msg = '📝 *На проверке:*\n\n';
+  for (const d of pending) {
+    const u = await User.findOne({ telegramId: d.userId });
+    msg += `🆔 #${d._id.toString().slice(-6)}\n📦 ${d.category === 'horse' ? 'Лошадь' : d.category === 'accessory' ? 'Аксессуар' : 'Зелье'}\n👤 @${u?.username || 'нет'} | ${d.userId}\n\n`;
+  }
+  await replyWithKeyboard(ctx, msg, { parse_mode: 'Markdown', ...keyboards.adminPanelKeyboard() });
+});
+
+bot.hears('👑 Админ-панель', async (ctx) => {
+  if (!isAdmin(ctx)) return replyWithKeyboard(ctx, '⛔ Отказано');
+  await replyWithKeyboard(ctx, await getAdminPanelText(ctx.from.username), keyboards.adminPanelKeyboard());
+});
+
+bot.hears('🟢 Активные аукционы', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  const active = await Auction.find({ status: 'active' }).sort({ createdAt: -1 }).limit(20);
+  if (!active.length) return replyWithKeyboard(ctx, 'Нет активных.', keyboards.adminPanelKeyboard());
+  let msg = '🟢 *Активные:*\n\n';
+  for (const a of active) msg += `🆔 #${a._id.toString().slice(-6)}\n📦 ${a.data.name || a.data.species || 'Аукцион'}\n💰 ${a.currentBidDisplay || a.currentBid || 0}\n📅 ${moment(a.endDate).format('DD.MM.YYYY HH:mm')}\n\n`;
+  await replyWithKeyboard(ctx, msg, { parse_mode: 'Markdown', ...keyboards.adminPanelKeyboard() });
+});
+
+bot.hears('🚫 Заблокированные', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  const banned = await User.find({ isAuctionBanned: true });
+  if (!banned.length) return replyWithKeyboard(ctx, 'Нет заблокированных.', keyboards.adminPanelKeyboard());
+  for (const u of banned) {
+    const prev = lastBotMsgId.get(ctx.from.id); if (prev) try { await ctx.telegram.deleteMessage(ctx.chat.id, prev); } catch(e){}
+    const msg = await ctx.reply(`🚫 *Заблокирован:*\n\n👤 @${u.username || 'нет'} | ${u.telegramId}\n📝 Причина: ${u.auctionBanReason || 'Не указана'}\n⏰ До: ${u.auctionBanUntil ? moment(u.auctionBanUntil).format('DD.MM.YYYY HH:mm') : 'Навсегда'}`, { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback(`♻️ Разблокировать`, `unban_${u.telegramId}`)]]) });
+    lastBotMsgId.set(ctx.from.id, msg.message_id);
+  }
+});
+
+bot.action(/^unban_(\d+)$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔ Отказано');
+  const uid = parseInt(ctx.match[1]);
+  const u = await User.findOne({ telegramId: uid });
+  if (!u || !u.isAuctionBanned) return ctx.answerCbQuery('Не заблокирован');
+  await User.updateOne({ telegramId: uid }, { isAuctionBanned: false, auctionBanReason: null, auctionBanUntil: null });
+  await ModerationLog.create({ targetUserId: uid, adminId: ctx.from.id, action: 'unban' });
+  try { await ctx.telegram.sendMessage(uid, '✅ Ограничения сняты.'); } catch (e) {}
+  const newText = ctx.callbackQuery.message.text.replace(/🚫 \*Заблокированные\*/, '✅ *Разблокирован*').replace(/♻️ Разблокировать.*/, '✅ *Разблокирован*');
+  await ctx.editMessageText(newText, { parse_mode: 'Markdown' });
+  await ctx.answerCbQuery('Разблокирован');
+});
+
+bot.hears('📋 Логи модерации', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  const logs = await ModerationLog.find().sort({ createdAt: -1 }).limit(20);
+  if (!logs.length) return replyWithKeyboard(ctx, 'Нет логов.', keyboards.adminPanelKeyboard());
+  let msg = '📋 *Последние действия:*\n\n';
+  for (const l of logs) {
+    const admin = await User.findOne({ telegramId: l.adminId });
+    msg += `👮 Админ: @${admin?.username || l.adminId}\n🔧 Действие: ${l.action}\n${l.reason ? `📝 Причина: ${l.reason}\n` : ''}📅 ${moment(l.createdAt).format('DD.MM.YYYY HH:mm')}\n\n`;
+  }
+  await replyWithKeyboard(ctx, msg, { parse_mode: 'Markdown', ...keyboards.adminPanelKeyboard() });
+});
+
+bot.hears('👤 Обычное меню', async (ctx) => { if (isAdmin(ctx)) await replyWithKeyboard(ctx, 'Переключено:', keyboards.mainMenuKeyboard(true)); });
+
+bot.hears('🏆 Рейтинг', async (ctx) => {
+  const top = await require('../../services/points.service').getTopSellers(10);
+  let msg = '🏆 *Топ продавцов:*\n\n';
+  top.forEach((u, i) => { msg += `${i+1}. @${u.username || u.telegramId} — ${u.points} баллов (${u.totalSales} продаж)\n`; });
+  await replyWithKeyboard(ctx, msg, { parse_mode: 'Markdown' });
+});
+
+bot.hears('💰 Баланс', async (ctx) => {
+  const bal = await require('../../services/points.service').getBalance(ctx.from.id);
+  await replyWithKeyboard(ctx, `💰 Баланс: *${bal}* баллов`, { parse_mode: 'Markdown' });
+});
+
+bot.action(/^report_auction_(.+)$/, async (ctx) => {
+  await ctx.answerCbQuery(); ctx.session.reportAuctionId = ctx.match[1];
+  const prev = lastBotMsgId.get(ctx.from.id); if (prev) try { await ctx.telegram.deleteMessage(ctx.chat.id, prev); } catch(e){}
+  const msg = await ctx.reply('📋 *Жалоба*\n\nОпишите причину в одном сообщении:', { parse_mode: 'Markdown', reply_markup: { force_reply: true } });
+  lastBotMsgId.set(ctx.from.id, msg.message_id);
+});
+
+bot.on('text', async (ctx, next) => {
+  const rid = ctx.session?.reportAuctionId; if (!rid) return next();
+  delete ctx.session.reportAuctionId;
+  const a = await Auction.findById(rid);
+  await ctx.telegram.sendMessage(config.ADMIN_CHAT_ID, `🚨 *ЖАЛОБА*\n\n👤 От: @${ctx.from.username || 'нет'} | ${ctx.from.id}\n🆔 #${rid.slice(-6)}\n📝 Причина: ${ctx.message.text}\n\n[🔗](${a?.channelPostUrl || ''})`, { parse_mode: 'Markdown', disable_web_page_preview: true });
+  await replyWithKeyboard(ctx, '✅ Жалоба отправлена.');
+});
+
+bot.command('reset_all', async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply('⛔ Отказано');
+  await ctx.reply('⚠️ *ВНИМАНИЕ!*\n\nУдалить все аукционы и черновики?', { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('✅ Да', 'confirm_reset_all')], [Markup.button.callback('❌ Нет', 'cancel_reset')]]) });
+});
+
+bot.action('cancel_reset', async (ctx) => { await ctx.answerCbQuery(); await ctx.deleteMessage(); await ctx.reply('❌ Отменено'); });
+
+bot.action('confirm_reset_all', async (ctx) => {
+  await ctx.answerCbQuery();
+  if (!isAdmin(ctx)) return;
+  try {
+    const dA = await Auction.deleteMany({}), dD = await AuctionDraft.deleteMany({});
+    await ctx.editMessageText(`✅ *Очищено!*\nАукционов: ${dA.deletedCount}\nЧерновиков: ${dD.deletedCount}`, { parse_mode: 'Markdown' });
+  } catch (e) { await ctx.editMessageText('❌ Ошибка'); }
+});
+
+bot.command('reset_drafts', async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply('⛔ Отказано');
+  const r = await AuctionDraft.deleteMany({});
+  await ctx.reply(`✅ Удалено черновиков: ${r.deletedCount}`);
+});
+
+bot.command('reset_auctions', async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply('⛔ Отказано');
+  const r = await Auction.deleteMany({});
+  await ctx.reply(`✅ Удалено аукционов: ${r.deletedCount}`);
+});
+
+module.exports = { handleShowParams, replyWithKeyboard, getAdminPanelText };
