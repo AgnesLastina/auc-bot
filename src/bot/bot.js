@@ -20,22 +20,18 @@ if (PROXY_URL) {
 }
 
 const bot = new Telegraf(config.BOT_TOKEN, botOptions);
-
 bot.telegram.options.agent = botOptions.telegram?.agent;
 
 const session = new LocalSession({
   database: 'session.json',
   storage: LocalSession.storageFileAsync
 });
-
 bot.use(session.middleware());
 
-// ========== BAN CHECK + AUTO UNBAN ==========
 bot.use(async (ctx, next) => {
   if (ctx.from) {
     try {
       const user = await User.findOne({ telegramId: ctx.from.id });
-
       if (user) {
         if (user.isAuctionBanned && user.auctionBanUntil && new Date() >= user.auctionBanUntil) {
           user.isAuctionBanned = false;
@@ -72,7 +68,6 @@ bot.use(async (ctx, next) => {
   return next();
 });
 
-// ========== DOUBLE CLICK PROTECTION ==========
 const pendingActions = new Map();
 bot.use(async (ctx, next) => {
   const userId = ctx.from?.id;
@@ -89,7 +84,6 @@ bot.use(async (ctx, next) => {
   return next();
 });
 
-// ========== LOGGER ==========
 bot.use(async (ctx, next) => {
   const start = Date.now();
   try {
@@ -102,7 +96,6 @@ bot.use(async (ctx, next) => {
   }
 });
 
-// ========== ERROR HANDLER ==========
 bot.catch((err, ctx) => {
   console.error('=== ERROR ===');
   console.error('Type:', ctx.updateType);
@@ -123,7 +116,6 @@ bot.catch((err, ctx) => {
   ctx.reply(msg).catch(() => {});
 });
 
-// ========== LAUNCH HELPER ==========
 async function launchBot() {
   await bot.launch({ dropPendingUpdates: false, allowedUpdates: [] });
   console.log('🚀 Bot launched via launchBot()');
