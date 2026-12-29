@@ -1,23 +1,22 @@
 // src/utils/preflight.js
 // Проверка синтаксиса JS-файлов перед require().
+// Ловит то же, что ловит require (CommonJS-обёртка), + невидимые символы.
 // Показывает файл, строку, колонку и фрагмент кода с подсветкой.
 
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const Module = require('module');
 
+// ============ ЦВЕТА ============
 function color(code, text) {
-  // ANSI-цвета, если терминал поддерживает; иначе — без цвета
   const enabled = process.stdout.isTTY && !process.env.NO_COLOR;
   if (!enabled) return text;
   return `\x1b[${code}m${text}\x1b[0m`;
 }
 
+// ============ ПАРСИНГ СТЕКА ============
 function parseStackLocation(err) {
-  // err.stack содержит строки вида:
-  //   at Object.<anonymous> (/path/file.js:42:3)
-  //   at /path/file.js:42:3
-  //   /path/file.js:42
   const stack = err.stack || '';
   const re = /([^\s()]+\.js):(\d+)(?::(\d+))?/g;
   let m;
@@ -31,11 +30,12 @@ function parseStackLocation(err) {
   return null;
 }
 
+// ============ ФРАГМЕНТ КОДА С ПОДСВЕТКОЙ ============
 function formatSnippet(filePath, line, column) {
   try {
     const src = fs.readFileSync(filePath, 'utf8');
     const lines = src.split(/\r?\n/);
-    const idx = Math.max(0, line - 1);
+    const idx = Math.max(0, Math.min(line - 1, lines.length - 1));
     const from = Math.max(0, idx - 2);
     const to = Math.min(lines.length - 1, idx + 2);
 
@@ -49,7 +49,8 @@ function formatSnippet(filePath, line, column) {
       out.push(`${marker} ${num} | ${text}`);
       if (i === idx) {
         const caretPos = Math.max(0, (column || 1) - 1);
-        const caretLine = ' '.repeat(gutterWidth) + '   | ' + ' '.repeat(caretPos) + color('31', '^');
+        const caretLine =
+          ' '.repeat(gutterWidth) + '   | ' + ' '.repeat(caretPos) + color('31', '^');
         out.push(caretLine);
       }
     }
@@ -59,13 +60,14 @@ function formatSnippet(filePath, line, column) {
   }
 }
 
+// ============ ПОДСКАЗКИ ============
 function hintFor(err) {
   const msg = err.message || '';
-  if (msg.includes('Unexpected token \'}\'')) return 'лишняя закрывающая скобка } или пропущена открывающая {';
-  if (msg.includes('Unexpected token \'{\'')) return 'лишняя открывающая скобка { или пропущена закрывающая }';
+  if (msg.includes("Unexpected token '}'")) return 'лишняя закрывающая скобка } или пропущена открывающая {';
+  if (msg.includes("Unexpected token '{'")) return 'лишняя открывающая скобка { или пропущена закрывающая }';
   if (msg.includes('Unexpected end of input')) return 'не хватает закрывающей скобки } / ) / ] в конце файла';
-  if (msg.includes('Unexpected token \')\'')) return 'лишняя закрывающая скобка ) или пропущена открывающая (';
-  if (msg.includes('Unexpected token \'(\'')) return 'лишняя открывающая скобка ( или пропущена закрывающая )';
+  if (msg.includes("Unexpected token ')'")) return 'лишняя закрывающая скобка ) или пропущена открывающая (';
+  if (msg.includes("Unexpected token '('")) return 'лишняя открывающая скобка ( или пропущена закрывающая )';
   if (msg.includes('Unexpected identifier')) return 'пропущена запятая, скобка или оператор';
   if (msg.includes('Unexpected string')) return 'пропущена запятая или оператор перед строкой';
   if (msg.includes('Unexpected number')) return 'пропущена запятая или оператор перед числом';
@@ -74,38 +76,119 @@ function hintFor(err) {
   return '';
 }
 
-/**
- * Проверяет синтаксис файла. Возвращает { ok: true } или { ok: false, message }.
- * Не бросает исключение.
- */
+// ============ ПРОВЕРКА НЕВИДИМЫХ СИМВОЛОВ ============
+const INVISIBLE = [
+  { code: 0xFEFF, name: 'BOM' },
+  { code: 0x200B, name: 'ZERO-WIDTH SPACE' },
+  { code: 0x200C, name: 'ZERO-WIDTH NON-JOINER' },
+  { code: 0x200D, name: 'ZERO-WIDTH JOINER' },
+  { code: 0x00A0, name: 'NBSP' },
+  { code: 0x2028, name: 'LINE SEPARATOR' },
+  { code: 0x2029, name: 'PARAGRAPH SEPARATOR' },
+  { code: 0x202F, name: 'NARROW NBSP' },
+  { code: 0x2060, name: 'WORD JOINER' }
+];
+
+function findInvisibleChars(code) {
+  const found = [];
+  for (let i = 0; i < code.length; i++) {
+    const ch = code.charCodeAt(i);
+    for (const inv of INVISIBLE) {
+      if (ch === inv.code) {
+        // BOM в самом начале файла — нормально
+        if (inv.code === 0xFEFF && i === 0) continue;
+        found.push({ index: i, code: ch, name: inv.name });
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+function locate(code, index) {
+  const before = code.slice(0, index);
+  const line = before.split(/\r?\n/).length;
+  const lastNl = before.lastIndexOf('\n');
+  const column = index - lastNl;
+  return { line, column };
+}
+
+function formatInvisibleReport(filePath, code, chars) {
+  const rel = path.relative(process.cwd(), filePath);
+  const lines = code.split(/\r?\n/);
+
+  const out = [];
+  out.push(`${color('33', '⚠️')} ${color('1', rel)}: найдены невидимые символы:`);
+
+  for (const ch of chars) {
+    const { line, column } = locate(code, ch.index);
+    const lineText = lines[line - 1] ?? '';
+    const caret = ' '.repeat(Math.max(0, column - 1)) + color('33', '^');
+    out.push(`   ${color('33', `строка ${line}, колонка ${column}`)} — ${ch.name} (U+${ch.code.toString(16).toUpperCase().padStart(4, '0')})`);
+    out.push(`   ${line} | ${lineText}`);
+    out.push(`     | ${caret}`);
+  }
+  return out.join('\n');
+}
+
+// ============ СИНТАКСИЧЕСКАЯ ПРОВЕРКА (как require) ============
+function checkSyntax(code, abs) {
+  // Module.wrap оборачивает код в CommonJS-обёртку так же, как require(),
+  // но мы только компилируем (vm.Script), не выполняем.
+  const wrapped = Module.wrap(code);
+  new vm.Script(wrapped, { filename: abs });
+}
+
+// ============ ОСНОВНАЯ ПРОВЕРКА ФАЙЛА ============
 function preflightCheck(filePath) {
   const abs = path.resolve(filePath);
+
   if (!fs.existsSync(abs)) {
-    return { ok: false, message: `файл не найден: ${abs}` };
+    return { ok: false, message: `${color('31', '❌')} файл не найден: ${path.relative(process.cwd(), abs)}` };
   }
 
   let code;
   try {
     code = fs.readFileSync(abs, 'utf8');
   } catch (e) {
-    return { ok: false, message: `не удалось прочитать файл: ${e.message}` };
+    return { ok: false, message: `${color('31', '❌')} не удалось прочитать ${path.relative(process.cwd(), abs)}: ${e.message}` };
   }
 
-  // Убираем BOM, если есть
+  // Убираем BOM в начале файла (это нормально)
   if (code.charCodeAt(0) === 0xFEFF) code = code.slice(1);
 
+  const rel = path.relative(process.cwd(), abs);
+
+  // 1) Невидимые символы
+  const invisible = findInvisibleChars(code);
+  if (invisible.length > 0) {
+    const report = formatInvisibleReport(abs, code, invisible);
+    return {
+      ok: false,
+      message: `${report}\n   ${color('33', '⬆ удалите эти символы — они ломают require()')}`
+    };
+  }
+
+  // 2) Синтаксис в CommonJS-обёртке
   try {
-    // Компилируем, но не выполняем — только проверка синтаксиса
-    new vm.Script(code, { filename: abs });
+    checkSyntax(code, abs);
     return { ok: true };
   } catch (err) {
     const loc = parseStackLocation(err);
-    const line = loc?.line || 1;
-    const column = loc?.column || 1;
+    // При Module.wrap номера строк сдвигаются на +1 (обёртка занимает строку),
+    // поэтому корректируем: если строка > 1 — вычитаем 1.
+    let line = loc?.line || 1;
+    let column = loc?.column || 1;
+
+    // Учитываем сдвиг из-за обёртки (Module.wrap добавляет префикс в ту же строку,
+    // но V8 обычно указывает строку уже относительно wrapped-кода — без сдвига).
+    // На всякий случай: если строка указывает на 1 больше, чем есть в файле — корректируем.
+    const totalLines = code.split(/\r?\n/).length;
+    if (line > totalLines) line = totalLines;
+
     const snippet = formatSnippet(abs, line, column);
     const hint = hintFor(err);
 
-    const rel = path.relative(process.cwd(), abs);
     const msg =
       `${color('31', '❌')} ${color('1', rel)}: ${err.message}\n` +
       `   ${color('31', `строка ${line}, колонка ${column}`)}\n` +
@@ -116,21 +199,16 @@ function preflightCheck(filePath) {
   }
 }
 
-/**
- * Проверяет и подключает модуль. Если синтаксис битый — печатает ошибку и возвращает null.
- * Использование:
- *   const mod = safeRequire('./bot/handlers/callback/mutations');
- */
+// ============ БЕЗОПАСНЫЙ REQUIRE ============
 function safeRequire(modulePath) {
   let resolved;
   try {
     resolved = require.resolve(modulePath);
   } catch (e) {
-    // Модуль может быть папкой (index.js) — попробуем найти index.js
     try {
       resolved = require.resolve(path.join(modulePath, 'index.js'));
     } catch (e2) {
-      console.error(`❌ Не найден модуль: ${modulePath}`);
+      console.error(`${color('31', '❌')} Не найден модуль: ${modulePath}`);
       return null;
     }
   }
@@ -144,24 +222,22 @@ function safeRequire(modulePath) {
   try {
     return require(resolved);
   } catch (e) {
-    // Ошибка уже не синтаксическая (например, циклический импорт или runtime при загрузке)
-    console.error(`❌ ${path.relative(process.cwd(), resolved)}: ${e.message}`);
+    console.error(`${color('31', '❌')} ${path.relative(process.cwd(), resolved)}: ${e.message}`);
     if (e.stack) {
       const loc = parseStackLocation(e);
       if (loc) console.error(`   ${color('31', `строка ${loc.line}, колонка ${loc.column}`)}`);
+      const first = e.stack.split('\n').find(l => l.includes('.js:'));
+      if (first) console.error(`   ${first.trim()}`);
     }
     return null;
   }
 }
 
-/**
- * Проверяет все .js файлы в папке (рекурсивно) и печатает отчёт.
- * Возвращает true, если все ок.
- */
+// ============ ПРОВЕРКА ПАПКИ ============
 function preflightCheckDir(dir) {
   const abs = path.resolve(dir);
   if (!fs.existsSync(abs)) {
-    console.error(`❌ Папка не найдена: ${abs}`);
+    console.error(`${color('31', '❌')} Папка не найдена: ${path.relative(process.cwd(), abs)}`);
     return false;
   }
 
@@ -185,4 +261,10 @@ function preflightCheckDir(dir) {
   return allOk;
 }
 
-module.exports = { preflightCheck, safeRequire, preflightCheckDir };
+module.exports = {
+  preflightCheck,
+  safeRequire,
+  preflightCheckDir,
+  findInvisibleChars,
+  formatInvisibleReport
+};
