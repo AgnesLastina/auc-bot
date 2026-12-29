@@ -1,3 +1,5 @@
+// src/utils/telegram-helpers.js
+
 async function cleanupAndAnswer(ctx, messageIds = [], answerText = undefined, options = {}) {
   const tasks = [];
   for (const id of messageIds) {
@@ -18,9 +20,6 @@ async function deleteMessages(ctx, messageIds = []) {
   await Promise.all(
     messageIds.filter(Boolean).map(id => ctx.telegram.deleteMessage(ctx.chat.id, id).catch(() => {}))
   );
-}
-
-module.exports = { cleanupAndAnswer, deleteAndAnswer, deleteMessages };
 }
 
 module.exports = { cleanupAndAnswer, deleteAndAnswer, deleteMessages };
