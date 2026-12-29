@@ -16,21 +16,28 @@ try { require('./bot/handlers/horseParams'); console.log('✅ horseParams.js loa
 
 setTimeout(() => {
   console.log('⏳ Загрузка отложенных обработчиков...');
-  try { require('./bot/handlers/callback')(bot); console.log('✅ callback.js loaded'); } catch (e) { console.error('❌ callback.js:', e.message); }
+  try { require('./bot/handlers/callback'); console.log('✅ callback/index.js loaded'); } catch (e) { console.error('❌ callback/index.js:', e.message); }
   try { require('./bot/handlers/drafts')(bot); console.log('✅ drafts.js loaded'); } catch (e) { console.error('❌ drafts.js:', e.message); }
   try { require('./bot/handlers/templates')(bot); console.log('✅ templates.js loaded'); } catch (e) { console.error('❌ templates.js:', e.message); }
   try { require('./bot/handlers/message')(bot); console.log('✅ message.js loaded'); } catch (e) { console.error('❌ message.js:', e.message); }
 }, 100);
 
-let launchAttempts = 0;
-
 const start = async () => {
   try {
     await connectDB();
     console.log('⏳ Launching bot...');
-    bot.launch({ dropPendingUpdates: false, allowedUpdates: [] }).then(() => console.log('ℹ️ bot.launch() завершился')).catch((err) => console.error('❌ Launch error:', err.message));
-    setTimeout(() => { console.log('🚀 Bot is running!'); logger.info('Bot started'); scheduler.start(); }, 2000);
-  } catch (error) { console.error('❌ Start error:', error.message); setTimeout(start, 5000); }
+    bot.launch({ dropPendingUpdates: false, allowedUpdates: [] })
+      .then(() => console.log('ℹ️ bot.launch() завершился'))
+      .catch((err) => console.error('❌ Launch error:', err.message));
+    setTimeout(() => {
+      console.log('🚀 Bot is running!');
+      logger.info('Bot started');
+      scheduler.start();
+    }, 2000);
+  } catch (error) {
+    console.error('❌ Start error:', error.message);
+    setTimeout(start, 5000);
+  }
 };
 
 process.once('SIGINT', () => { bot.stop('SIGINT'); scheduler.stop(); process.exit(0); });
