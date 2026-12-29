@@ -9,7 +9,6 @@ const keyboards = require('../../keyboards/main');
 const AuctionDraft = require('../../../db/models/AuctionDraft');
 const config = require('../../../config');
 
-// ============ MODELS ============
 const VERIFY_MODELS = [
   'gemini-3.5-flash-lite',
   'gemini-3.6-flash',
@@ -17,7 +16,6 @@ const VERIFY_MODELS = [
   'gemini-3.6-pro'
 ];
 
-// ============ LANGUAGE CHECK ============
 async function checkLanguage(imageBuffers) {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   const buffers = Array.isArray(imageBuffers) ? imageBuffers : [imageBuffers];
@@ -97,7 +95,6 @@ async function checkLanguage(imageBuffers) {
   return { isRussian: false, confidence: 0, reason: 'detector failed' };
 }
 
-// ============ COMPARE WITH TEMPLATE ============
 async function compareWithTemplate(imageBuffers, templateData, category = 'horse') {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   const buffers = Array.isArray(imageBuffers) ? imageBuffers : [imageBuffers];
@@ -262,7 +259,6 @@ async function compareWithTemplate(imageBuffers, templateData, category = 'horse
   throw lastError;
 }
 
-// ============ RUN VERIFICATION ============
 async function runVerification(ctx, draft, waitMsgId) {
   try {
     const paramPhotos = draft.data.paramPhotos || [];
