@@ -3,11 +3,12 @@ const AuctionDraft = require('../../db/models/AuctionDraft');
 const auctionService = require('../../services/auction.service');
 const config = require('../../config');
 const User = require('../../db/models/User');
+const ModerationLog = require('../../db/models/ModerationLog');
 const { Markup } = require('telegraf');
 
 console.log('admin.js loaded!');
 
-// Одобрить аукцион
+// ============ ОДОБРИТЬ ============
 bot.action(/^admin_approve_(.+)$/, async (ctx) => {
   const draftId = ctx.match[1];
 
@@ -23,22 +24,44 @@ bot.action(/^admin_approve_(.+)$/, async (ctx) => {
       return;
     }
 
-    const auction = await auctionService.approveAuction(draftId, ctx.from.id);
+    if (draft.status !== 'pending_review') {
+      await ctx.answerCbQuery(`⚠️ Статус черновика: ${draft.status}`, { show_alert: true });
+      return;
+    }
 
-    // ✅ Помечаем шаблон как верифицированный
+    let auction;
+    try {
+      auction = await auctionService.approveAuction(draftId, ctx.from.id);
+    } catch (err) {
+      // ✅ При ошибке редактируем сообщение, чтобы кнопки не оставались активными
+      await ctx.answerCbQuery('❌ Ошибка: ' + err.message, { show_alert: true });
+      try {
+        await ctx.editMessageText(
+          `Действия модерации:\n\n❌ *Ошибка публикации:* ${err.message}`,
+          { parse_mode: 'Markdown' }
+        );
+      } catch (e) {}
+      return;
+    }
+
+    // Помечаем шаблон верифицированным (если есть)
     try {
       const templateService = require('../../services/template.service');
-      const marked = await templateService.markAsVerified(
-        draft.userId,
-        draft.category,
-        draft.data
-      );
-      if (marked) {
-        console.log(`✅ Шаблон для ${draft.userId} помечен как верифицированный`);
-      }
+      const marked = await templateService.markAsVerified(draft.userId, draft.category, draft.data);
+      if (marked) console.log(`✅ Шаблон для ${draft.userId} помечен как верифицированный`);
     } catch (e) {
       console.error('Failed to mark template as verified:', e.message);
     }
+
+    // Лог модерации
+    try {
+      await ModerationLog.create({
+        draftId: draft._id,
+        adminId: ctx.from.id,
+        targetUserId: draft.userId,
+        action: 'approve'
+      });
+    } catch (e) {}
 
     if (draft.adminKeyboardMsgId) {
       try {
@@ -50,12 +73,13 @@ bot.action(/^admin_approve_(.+)$/, async (ctx) => {
           { parse_mode: 'Markdown' }
         );
       } catch (e) {
-        console.log('Could not edit admin keyboard message:', e.message);
-        await ctx.telegram.sendMessage(
-          config.ADMIN_CHAT_ID,
-          'Действия модерации:\n\n✅ *ОДОБРЕН И ОПУБЛИКОВАН*',
-          { parse_mode: 'Markdown' }
-        );
+        try {
+          await ctx.telegram.sendMessage(
+            config.ADMIN_CHAT_ID,
+            'Действия модерации:\n\n✅ *ОДОБРЕН И ОПУБЛИКОВАН*',
+            { parse_mode: 'Markdown' }
+          );
+        } catch (e2) {}
       }
     } else {
       try {
@@ -68,15 +92,13 @@ bot.action(/^admin_approve_(.+)$/, async (ctx) => {
       }
     }
 
-    // Уведомляем продавца с кнопкой-ссылкой на аукцион
+    // Уведомляем продавца
     try {
       const user = await User.findOne({ telegramId: draft.userId });
       if (user) {
         const auctionLink = auction?.channelPostUrl || '';
         const buttons = [];
-        if (auctionLink) {
-          buttons.push([Markup.button.url('🔗 Перейти к аукциону', auctionLink)]);
-        }
+        if (auctionLink) buttons.push([Markup.button.url('🔗 Перейти к аукциону', auctionLink)]);
         const keyboard = buttons.length > 0 ? Markup.inlineKeyboard(buttons) : null;
 
         await bot.telegram.sendMessage(
@@ -96,7 +118,7 @@ bot.action(/^admin_approve_(.+)$/, async (ctx) => {
   }
 });
 
-// Отклонить аукцион
+// ============ ОТКЛОНИТЬ ============
 bot.action(/^admin_reject_(.+)$/, async (ctx) => {
   const draftId = ctx.match[1];
 
@@ -112,7 +134,21 @@ bot.action(/^admin_reject_(.+)$/, async (ctx) => {
       return;
     }
 
+    if (draft.status !== 'pending_review') {
+      await ctx.answerCbQuery(`⚠️ Статус черновика: ${draft.status}`, { show_alert: true });
+      return;
+    }
+
     await auctionService.rejectAuction(draftId);
+
+    try {
+      await ModerationLog.create({
+        draftId: draft._id,
+        adminId: ctx.from.id,
+        targetUserId: draft.userId,
+        action: 'reject'
+      });
+    } catch (e) {}
 
     if (draft.adminKeyboardMsgId) {
       try {
@@ -124,11 +160,13 @@ bot.action(/^admin_reject_(.+)$/, async (ctx) => {
           { parse_mode: 'Markdown' }
         );
       } catch (e) {
-        await ctx.telegram.sendMessage(
-          config.ADMIN_CHAT_ID,
-          'Действия модерации:\n\n❌ *ОТКЛОНЕН*',
-          { parse_mode: 'Markdown' }
-        );
+        try {
+          await ctx.telegram.sendMessage(
+            config.ADMIN_CHAT_ID,
+            'Действия модерации:\n\n❌ *ОТКЛОНЕН*',
+            { parse_mode: 'Markdown' }
+          );
+        } catch (e2) {}
       }
     } else {
       try {
@@ -158,7 +196,7 @@ bot.action(/^admin_reject_(.+)$/, async (ctx) => {
   }
 });
 
-// На доработку
+// ============ НА ДОРАБОТКУ ============
 bot.action(/^admin_revision_(.+)$/, async (ctx) => {
   const draftId = ctx.match[1];
 
@@ -174,7 +212,21 @@ bot.action(/^admin_revision_(.+)$/, async (ctx) => {
       return;
     }
 
+    if (draft.status !== 'pending_review') {
+      await ctx.answerCbQuery(`⚠️ Статус черновика: ${draft.status}`, { show_alert: true });
+      return;
+    }
+
     await auctionService.sendForRevision(draftId);
+
+    try {
+      await ModerationLog.create({
+        draftId: draft._id,
+        adminId: ctx.from.id,
+        targetUserId: draft.userId,
+        action: 'revision'
+      });
+    } catch (e) {}
 
     if (draft.adminKeyboardMsgId) {
       try {
@@ -186,11 +238,13 @@ bot.action(/^admin_revision_(.+)$/, async (ctx) => {
           { parse_mode: 'Markdown' }
         );
       } catch (e) {
-        await ctx.telegram.sendMessage(
-          config.ADMIN_CHAT_ID,
-          'Действия модерации:\n\n✏️ *ОТПРАВЛЕН НА ДОРАБОТКУ*',
-          { parse_mode: 'Markdown' }
-        );
+        try {
+          await ctx.telegram.sendMessage(
+            config.ADMIN_CHAT_ID,
+            'Действия модерации:\n\n✏️ *ОТПРАВЛЕН НА ДОРАБОТКУ*',
+            { parse_mode: 'Markdown' }
+          );
+        } catch (e2) {}
       }
     } else {
       try {
@@ -203,7 +257,6 @@ bot.action(/^admin_revision_(.+)$/, async (ctx) => {
       }
     }
 
-    // Уведомляем продавца с кнопкой «Исправить»
     try {
       const user = await User.findOne({ telegramId: draft.userId });
       if (user) {

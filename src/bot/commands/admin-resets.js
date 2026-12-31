@@ -1,8 +1,15 @@
 const bot = require('../bot');
 const Auction = require('../../db/models/Auction');
 const AuctionDraft = require('../../db/models/AuctionDraft');
+const ModerationLog = require('../../db/models/ModerationLog');
 const { Markup } = require('telegraf');
 const { isAdmin } = require('./_utils');
+
+async function logReset(adminId, action, meta) {
+  try {
+    await ModerationLog.create({ adminId, action, meta });
+  } catch (e) {}
+}
 
 bot.command('reset_all', async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply('⛔ Отказано');
@@ -16,6 +23,7 @@ bot.action('confirm_reset_all', async (ctx) => {
   if (!isAdmin(ctx)) return;
   try {
     const dA = await Auction.deleteMany({}), dD = await AuctionDraft.deleteMany({});
+    await logReset(ctx.from.id, 'reset', { auctions: dA.deletedCount, drafts: dD.deletedCount, type: 'all' });
     await ctx.editMessageText(`✅ *Очищено!*\nАукционов: ${dA.deletedCount}\nЧерновиков: ${dD.deletedCount}`, { parse_mode: 'Markdown' });
   } catch (e) { await ctx.editMessageText('❌ Ошибка'); }
 });
@@ -23,12 +31,14 @@ bot.action('confirm_reset_all', async (ctx) => {
 bot.command('reset_drafts', async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply('⛔ Отказано');
   const r = await AuctionDraft.deleteMany({});
+  await logReset(ctx.from.id, 'reset', { drafts: r.deletedCount, type: 'drafts' });
   await ctx.reply(`✅ Удалено черновиков: ${r.deletedCount}`);
 });
 
 bot.command('reset_auctions', async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply('⛔ Отказано');
   const r = await Auction.deleteMany({});
+  await logReset(ctx.from.id, 'reset', { auctions: r.deletedCount, type: 'auctions' });
   await ctx.reply(`✅ Удалено аукционов: ${r.deletedCount}`);
 });
 

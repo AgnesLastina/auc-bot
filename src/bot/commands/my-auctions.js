@@ -1,6 +1,7 @@
 const bot = require('../bot');
 const Auction = require('../../db/models/Auction');
 const User = require('../../db/models/User');
+const ModerationLog = require('../../db/models/ModerationLog');
 const config = require('../../config');
 const moment = require('moment');
 const { Markup } = require('telegraf');
@@ -86,11 +87,24 @@ bot.action(/^confirm_cancel_auction_(.+)$/, async (ctx) => {
   await ctx.answerCbQuery(); try { await ctx.deleteMessage(); } catch (e) {}
   if (!a) return replyWithKeyboard(ctx, '❌ Не найден');
 
-  if (a.bids?.length > 0) {
+  const hadBids = a.bids?.length > 0;
+
+  if (hadBids) {
     await User.updateOne(
       { telegramId: a.userId },
       { isAuctionBanned: true, auctionBanReason: 'Отмена со ставками', auctionBanUntil: new Date(Date.now() + 7*24*60*60*1000) }
     );
+
+    // ✅ Лог бана
+    try {
+      await ModerationLog.create({
+        auctionId: a._id,
+        adminId: a.userId, // инициатор — продавец (самобан)
+        targetUserId: a.userId,
+        action: 'ban',
+        reason: 'Отмена аукциона со ставками'
+      });
+    } catch (e) {}
   }
 
   a.status = 'cancelled';

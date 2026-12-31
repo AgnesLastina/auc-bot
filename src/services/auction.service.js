@@ -194,7 +194,15 @@ class AuctionService {
     return channelMessage;
   }
 
+  // ✅ Защита: не удаляем уже одобренные/отклонённые черновики
   async rejectAuction(draftId) {
+    const draft = await AuctionDraft.findById(draftId);
+    if (!draft) throw new Error('Draft not found');
+
+    if (draft.status === 'approved' || draft.status === 'rejected') {
+      throw new Error(`Нельзя отклонить черновик со статусом ${draft.status}`);
+    }
+
     await AuctionDraft.findByIdAndDelete(draftId);
   }
 
