@@ -83,7 +83,12 @@ const handleWatch = async (ctx, auctionId) => {
       return;
     }
 
-    if (!auction.watchers) auction.watchers = [];
+    if (auction.status !== 'active') {
+      await ctx.reply('❌ Аукцион не активен — подписка на уведомления недоступна');
+      return;
+    }
+
+    if (!Array.isArray(auction.watchers)) auction.watchers = [];
 
     if (auction.watchers.includes(userId)) {
       auction.watchers = auction.watchers.filter(id => id !== userId);
