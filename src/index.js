@@ -1,9 +1,11 @@
 const path = require('path');
+const cron = require('node-cron');
 const { connectDB } = require('./db/mongo');
 const bot = require('./bot/bot');
 const logger = require('./utils/logger');
 const scheduler = require('./services/scheduler.service');
 const auctionService = require('./services/auction.service');
+const kkOrderService = require('./services/kk-order.service');
 const { preflightCheckDir, safeRequire } = require('./utils/preflight');
 
 auctionService.setBot(bot);
@@ -43,11 +45,11 @@ const load = (label, fn) => {
 };
 
 // ===== Основные модули команд =====
-// start.js должен идти первым: он регистрирует bot.use (удаление кнопок меню) и bot.start
 load('_utils.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/_utils.js')));
 load('start.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/start.js')));
 load('menu.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/menu.js')));
 load('my-auctions.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/my-auctions.js')));
+load('kk-orders.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/kk-orders.js')));
 load('admin-settings.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/admin-settings.js')));
 load('admin-panel.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/admin-panel.js')));
 load('admin-resets.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/admin-resets.js')));
@@ -75,6 +77,16 @@ setTimeout(() => {
     if (typeof m === 'function') m(bot);
   });
 }, 100);
+
+// ===== Очистка КК-заказов =====
+cron.schedule('*/30 * * * * *', async () => {
+  try {
+    const n = await kkOrderService.cleanupExpired();
+    if (n > 0) logger.info(`KK orders cleaned: ${n}`);
+  } catch (e) {
+    logger.error('KK cleanup error:', e.message);
+  }
+});
 
 const start = async () => {
   try {

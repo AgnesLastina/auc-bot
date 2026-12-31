@@ -65,6 +65,7 @@ const adminPanelKeyboard = () => {
 const mainMenuKeyboard = (isAdmin = false) => {
   const buttons = [
     ['🛒 Создать аукцион'],
+    ['🐎 КК кони'],
     ['📋 Мои аукционы', '🎯 Активные участия'],
     ['👤 Профиль', '🔔 Настройки уведомлений'],
     ['🆘 Поддержка / Спор']
