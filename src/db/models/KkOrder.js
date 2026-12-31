@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const kkOrderSchema = new mongoose.Schema({
   userId: { type: Number, required: true, index: true },
   username: String,
-  percent: { type: String, required: true }, // '>73%', '73%', '78%', '82%', '86%', '>86%'
+  percent: { type: String, required: true }, // '<73%', '73%', '78%', '82%', '86%', '>86%'
   quantity: { type: Number, required: true, min: 1 },
   status: {
     type: String,

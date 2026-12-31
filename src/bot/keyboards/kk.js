@@ -1,6 +1,6 @@
 const { Markup } = require('telegraf');
 
-const KK_PERCENTS = ['>73%', '73%', '78%', '82%', '86%', '>86%'];
+const KK_PERCENTS = ['<73%', '73%', '78%', '82%', '86%', '>86%'];
 
 function kkMainKeyboard() {
   return Markup.keyboard([
