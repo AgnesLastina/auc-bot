@@ -15,6 +15,7 @@ const safeDeleteCurrentMessage = async (ctx) => {
 };
 
 async function showFillMethodChoice(ctx, draftId, category) {
+  const idPart = draftId ? draftId.toString() : 'new';
   const msg = await ctx.reply(
     '📋 *Как заполнить параметры?*\n\n' +
     'Вы можете ввести данные вручную, загрузить скриншоты из игры (бот заполнит автоматически) или выбрать сохранённый шаблон.\n\n' +
@@ -22,9 +23,9 @@ async function showFillMethodChoice(ctx, draftId, category) {
     {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
-        [Markup.button.callback('✏️ Ввести вручную', `fill_manual_${draftId}`)],
-        [Markup.button.callback('📸 Заполнить с фото', `fill_ocr_${draftId}`)],
-        [Markup.button.callback('📁 Шаблоны', `category_templates_${category}_${draftId}`)],
+        [Markup.button.callback('✏️ Ввести вручную', `fill_manual_${idPart}`)],
+        [Markup.button.callback('📸 Заполнить с фото', `fill_ocr_${idPart}`)],
+        [Markup.button.callback('📁 Шаблоны', `category_templates_${category}_${idPart}`)],
         [Markup.button.callback('❌ Отменить', 'action_cancel')]
       ])
     }
@@ -32,7 +33,7 @@ async function showFillMethodChoice(ctx, draftId, category) {
   stateManager.addTempMessage(ctx, msg.message_id);
 }
 
-// ✅ Строгий регексп: только horse|accessory|potion
+// ✅ НЕ создаём черновик при выборе категории — только сохраняем category в state
 bot.action(/^category_(horse|accessory|potion)$/, async (ctx) => {
   const category = ctx.match[1];
   const userId = ctx.from.id;
@@ -45,10 +46,9 @@ bot.action(/^category_(horse|accessory|potion)$/, async (ctx) => {
     return;
   }
 
-  const draft = await auctionService.createDraft(userId, category);
   stateManager.createAuctionState(ctx, category);
   stateManager.updateState(ctx, {
-    draftId: draft._id,
+    draftId: null,
     category: category,
     pendingOcrData: null,
     ocrMissingFields: [],
@@ -58,13 +58,13 @@ bot.action(/^category_(horse|accessory|potion)$/, async (ctx) => {
   });
 
   await safeDeleteCurrentMessage(ctx);
-  await showFillMethodChoice(ctx, draft._id, category);
+  await showFillMethodChoice(ctx, null, category);
 });
 
 // ✅ Выбор шаблона из экрана "Как заполнить?"
 bot.action(/^category_templates_([^_]+)_(.+)$/, async (ctx) => {
   const category = ctx.match[1];
-  const draftId = ctx.match[2];
+  const idPart = ctx.match[2];
   await ctx.answerCbQuery();
 
   const templates = (await templateService.listUserTemplates(ctx.from.id, 50))
@@ -74,8 +74,8 @@ bot.action(/^category_templates_([^_]+)_(.+)$/, async (ctx) => {
     const msg = await ctx.reply(
       '📁 У вас нет сохранённых шаблонов для этой категории.\n\nШаблон можно сохранить при создании аукциона.',
       Markup.inlineKeyboard([
-        [Markup.button.callback('✏️ Ввести вручную', `fill_manual_${draftId}`)],
-        [Markup.button.callback('📸 Заполнить с фото', `fill_ocr_${draftId}`)],
+        [Markup.button.callback('✏️ Ввести вручную', `fill_manual_${idPart}`)],
+        [Markup.button.callback('📸 Заполнить с фото', `fill_ocr_${idPart}`)],
         [Markup.button.callback('◀️ Назад', `category_${category}`)],
         [Markup.button.callback('❌ Отменить', 'action_cancel')]
       ])
@@ -132,20 +132,40 @@ bot.action(/^delete_draft_(.+)$/, async (ctx) => {
   await ctx.editMessageText('Выберите категорию:', keyboards.categoryKeyboard());
 });
 
+// ✅ Создаём черновик только тут
 bot.action(/^fill_manual_(.+)$/, async (ctx) => {
-  const draftId = ctx.match[1];
+  const idPart = ctx.match[1];
   await ctx.answerCbQuery();
-  const draft = await AuctionDraft.findById(draftId);
+
+  let draft;
+  if (idPart === 'new') {
+    const st = stateManager.getState(ctx);
+    draft = await auctionService.createDraft(ctx.from.id, st.category);
+    stateManager.updateState(ctx, { draftId: draft._id });
+  } else {
+    draft = await AuctionDraft.findById(idPart);
+  }
+
   if (!draft) { await ctx.reply('❌ Черновик не найден'); return; }
   await safeDeleteCurrentMessage(ctx);
   stateManager.updateState(ctx, { draftId: draft._id, category: draft.category, manualMode: true });
   await showAuctionTemplate(ctx, draft.category, draft, ctx.from.id);
 });
 
+// ✅ Создаём черновик только тут
 bot.action(/^fill_ocr_(.+)$/, async (ctx) => {
-  const draftId = ctx.match[1];
+  const idPart = ctx.match[1];
   await ctx.answerCbQuery();
-  const draft = await AuctionDraft.findById(draftId);
+
+  let draft;
+  if (idPart === 'new') {
+    const st = stateManager.getState(ctx);
+    draft = await auctionService.createDraft(ctx.from.id, st.category);
+    stateManager.updateState(ctx, { draftId: draft._id });
+  } else {
+    draft = await AuctionDraft.findById(idPart);
+  }
+
   if (!draft) { await ctx.reply('❌ Черновик не найден'); return; }
 
   await safeDeleteCurrentMessage(ctx);
@@ -198,7 +218,7 @@ bot.action(/^fill_ocr_(.+)$/, async (ctx) => {
   const msg = await ctx.reply(text, {
     parse_mode: 'Markdown',
     ...Markup.inlineKeyboard([
-      [Markup.button.callback('✏️ Заполнить вручную', `manual_fill_${draftId}`)],
+      [Markup.button.callback('✏️ Заполнить вручную', `manual_fill_${draft._id}`)],
       [Markup.button.callback('❌ Отменить', 'action_cancel')]
     ])
   });
