@@ -104,15 +104,22 @@ module.exports = (bot) => {
     await showTemplatesList(ctx, ctx.from.id);
   });
 
-  bot.action(/^template_delete_(.+)$/, async (ctx) => {
+  // ✅ Сначала confirm — чтобы не перехватывался общим template_delete_
+  bot.action(/^template_delete_confirm_(.+)$/, async (ctx) => {
+    await ctx.answerCbQuery('Удалено');
+    await templateService.deleteTemplate(ctx.match[1], ctx.from.id);
+    try { await ctx.deleteMessage(); } catch (e) {}
+    await showTemplatesList(ctx, ctx.from.id);
+  });
+
+  // ✅ Исключаем confirm_ из общего обработчика
+  bot.action(/^template_delete_(?!confirm_)(.+)$/, async (ctx) => {
     await ctx.answerCbQuery();
     const t = await templateService.getTemplate(ctx.match[1], ctx.from.id);
     if (!t) return ctx.reply('❌ Шаблон не найден');
     const msg = await ctx.reply(`🗑 Удалить шаблон «${t.name}»?`, Markup.inlineKeyboard([[Markup.button.callback('✅ Да', `template_delete_confirm_${ctx.match[1]}`)], [Markup.button.callback('❌ Нет', 'show_templates')]]));
     stateManager.addTempMessage(ctx, msg.message_id);
   });
-
-  bot.action(/^template_delete_confirm_(.+)$/, async (ctx) => { await ctx.answerCbQuery('Удалено'); await templateService.deleteTemplate(ctx.match[1], ctx.from.id); try { await ctx.deleteMessage(); } catch (e) {} await showTemplatesList(ctx, ctx.from.id); });
 
   return { showTemplatesList };
 };
