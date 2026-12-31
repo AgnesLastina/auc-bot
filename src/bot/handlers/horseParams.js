@@ -1,4 +1,5 @@
 // src/bot/handlers/horseParams.js
+const mongoose = require('mongoose');
 const bot = require('../bot');
 const Auction = require('../../db/models/Auction');
 const AuctionDraft = require('../../db/models/AuctionDraft');
@@ -12,6 +13,12 @@ bot.command('start', async (ctx, next) => {
   }
 
   const auctionId = startPayload.replace('params_', '');
+
+  // ✅ Проверка ObjectId
+  if (!mongoose.isValidObjectId(auctionId)) {
+    await ctx.reply('❌ Аукцион не найден');
+    return;
+  }
 
   try {
     let auction = await Auction.findById(auctionId);

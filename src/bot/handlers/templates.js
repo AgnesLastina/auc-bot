@@ -19,11 +19,16 @@ async function showTemplatesList(ctx, userId) {
   let message = '📁 *Ваши шаблоны:*\n\n';
   templates.forEach((t, i) => {
     const cat = t.category === 'horse' ? '🐴' : t.category === 'accessory' ? '💍' : '🧪';
-    message += `${i + 1}. ${cat} *${t.name}*\n   ${t.isVerified ? '✅' : '⏳'} | ${moment(t.createdAt).format('DD.MM.YYYY')}${t.usageCount > 0 ? ` | исп. ${t.usageCount} раз` : ''}\n   ID: #${t._id.toString().slice(-6)}\n\n`;
+    // ✅ Без ID в визуале
+    message += `${i + 1}. ${cat} *${t.name}*\n   ${t.isVerified ? '✅' : '⏳'} | ${moment(t.createdAt).format('DD.MM.YYYY')}${t.usageCount > 0 ? ` | исп. ${t.usageCount} раз` : ''}\n\n`;
   });
-  const buttons = templates.map(t => {
-    const shortId = t._id.toString().slice(-6);
-    return [Markup.button.callback(`▶️ #${shortId}`, `template_use_${t._id}`), Markup.button.callback(`✏️ #${shortId}`, `template_rename_${t._id}`), Markup.button.callback(`🗑 #${shortId}`, `template_delete_${t._id}`)];
+  const buttons = templates.map((t, i) => {
+    // ✅ Кнопки без ID
+    return [
+      Markup.button.callback(`▶️ ${i + 1}`, `template_use_${t._id}`),
+      Markup.button.callback(`✏️ ${i + 1}`, `template_rename_${t._id}`),
+      Markup.button.callback(`🗑 ${i + 1}`, `template_delete_${t._id}`)
+    ];
   });
   buttons.push([Markup.button.callback('◀️ Назад', 'templates_back')]);
   const msg = await ctx.reply(message, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
@@ -41,12 +46,19 @@ module.exports = (bot) => {
     await deleteMessages(ctx, stateManager.getTempMessages(ctx)); stateManager.clearTempMessages(ctx);
     try { await ctx.deleteMessage(); } catch (e) {}
     const draft = await auctionService.createDraft(ctx.from.id, template.category);
-    await auctionService.updateDraft(draft._id, { ...template.data, mainPhoto: template.data.mainPhoto || null, paramPhotos: template.data.paramPhotos || [] });
+
+    // ✅ Сбрасываем дату окончания — она всегда должна быть новой
+    const cleanData = { ...template.data };
+    delete cleanData.endDate;
+    delete cleanData.endDateFormatted;
+
+    await auctionService.updateDraft(draft._id, { ...cleanData, mainPhoto: template.data.mainPhoto || null, paramPhotos: template.data.paramPhotos || [] });
     await templateService.touchTemplate(template._id, ctx.from.id);
     stateManager.createAuctionState(ctx, template.category);
     stateManager.updateState(ctx, { draftId: draft._id, category: template.category, manualMode: true, templateId: template._id });
     const freshDraft = await AuctionDraft.findById(draft._id);
     await showAuctionTemplate(ctx, freshDraft.category, freshDraft, ctx.from.id);
+    await ctx.reply('⚠️ Шаблон загружен. Не забудьте указать новую дату окончания аукциона!');
   });
 
   bot.action(/^template_rename_(.+)$/, async (ctx) => {

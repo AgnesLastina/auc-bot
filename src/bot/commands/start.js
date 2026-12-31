@@ -1,4 +1,5 @@
 // src/bot/commands/start.js
+const mongoose = require('mongoose');
 const bot = require('../bot');
 const auctionService = require('../../services/auction.service');
 const settingsService = require('../../services/settings.service');
@@ -44,6 +45,12 @@ bot.use(async (ctx, next) => {
 });
 
 async function handleShowParams(ctx, auctionId) {
+  // ✅ Проверка ObjectId
+  if (!mongoose.isValidObjectId(auctionId)) {
+    await ctx.reply('❌ Аукцион не найден');
+    return;
+  }
+
   try {
     let auction = await Auction.findById(auctionId);
     if (!auction) auction = await AuctionDraft.findById(auctionId);
@@ -249,9 +256,33 @@ bot.action(/^confirm_cancel_auction_(.+)$/, async (ctx) => {
   const a = await Auction.findById(ctx.match[1]);
   await ctx.answerCbQuery(); try { await ctx.deleteMessage(); } catch (e) {}
   if (!a) return replyWithKeyboard(ctx, '❌ Не найден');
-  if (a.bids?.length > 0) await User.updateOne({ telegramId: a.userId }, { isAuctionBanned: true, auctionBanReason: 'Отмена со ставками', auctionBanUntil: new Date(Date.now() + 7*24*60*60*1000) });
-  a.status = 'cancelled'; await a.save();
+
+  if (a.bids?.length > 0) {
+    await User.updateOne(
+      { telegramId: a.userId },
+      { isAuctionBanned: true, auctionBanReason: 'Отмена со ставками', auctionBanUntil: new Date(Date.now() + 7*24*60*60*1000) }
+    );
+  }
+
+  a.status = 'cancelled';
+  await a.save();
   await schedulerService.updateChannelPost(a);
+
+  // ✅ Уведомить участников об отмене аукциона
+  try {
+    const participantIds = new Set((a.bids || []).map(b => b.userId));
+    for (const uid of participantIds) {
+      if (uid === a.userId) continue;
+      try {
+        await ctx.telegram.sendMessage(
+          uid,
+          `🚫 *Аукцион отменён продавцом*\n\nЛот: ${a.data.name || a.data.species || 'Аукцион'}\n\nВаша ставка аннулирована.`,
+          { parse_mode: 'Markdown' }
+        );
+      } catch (e) {}
+    }
+  } catch (e) {}
+
   await replyWithKeyboard(ctx, '✅ Аукцион отменён.');
 });
 

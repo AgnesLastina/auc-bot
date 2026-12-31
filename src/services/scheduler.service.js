@@ -14,7 +14,6 @@ class SchedulerService {
     this.bot = null;
   }
 
-  // ✅ Метод для внедрения бота
   setBot(bot) {
     this.bot = bot;
   }
@@ -138,7 +137,9 @@ class SchedulerService {
 
     let fullText = template;
 
-    if (auction.status === 'ended' || auction.status === 'cancelled') {
+    if (auction.status === 'cancelled') {
+      fullText += `\n\n🚫 *Аукцион отменён продавцом*`;
+    } else if (auction.status === 'ended') {
       if (auction.currentLeader) {
         fullText += `\n\n🏆 *Аукцион завершён*\n\nПобедитель: @${auction.currentLeader.username || 'нет'} (${auction.currentLeader.userId})\nФинальная ставка: ${displayBid}`;
       } else {

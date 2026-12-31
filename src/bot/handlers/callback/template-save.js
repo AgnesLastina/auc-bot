@@ -1,4 +1,3 @@
-// src/bot/handlers/callback/template-save.js
 const bot = require('../../bot');
 const stateManager = require('../../../fsm/state.manager');
 const templateService = require('../../../services/template.service');
@@ -22,15 +21,56 @@ bot.action('save_template', async (ctx) => {
     return;
   }
 
+  // ✅ Запрашиваем имя шаблона
+  ctx.session.awaitingTemplateName = { draftId: draft._id, category: draft.category };
+  const msg = await ctx.reply(
+    '💾 *Сохранение шаблона*\n\nВведите название шаблона (до 100 символов) или нажмите «Авто», чтобы сгенерировать автоматически:',
+    {
+      parse_mode: 'Markdown',
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('🤖 Авто', 'template_save_auto')],
+        [Markup.button.callback('❌ Отмена', 'template_save_cancel')]
+      ])
+    }
+  );
+  stateManager.addTempMessage(ctx, msg.message_id);
+});
+
+bot.action('template_save_cancel', async (ctx) => {
+  await ctx.answerCbQuery();
+  delete ctx.session.awaitingTemplateName;
+  try { await ctx.deleteMessage(); } catch (e) {}
+});
+
+bot.action('template_save_auto', async (ctx) => {
+  await ctx.answerCbQuery();
+  const pending = ctx.session.awaitingTemplateName;
+  delete ctx.session.awaitingTemplateName;
+  try { await ctx.deleteMessage(); } catch (e) {}
+  if (!pending) { await ctx.reply('❌ Черновик не найден'); return; }
+  await saveTemplateWithName(ctx, pending.draftId, pending.category, null);
+});
+
+bot.on('text', async (ctx, next) => {
+  const pending = ctx.session?.awaitingTemplateName;
+  if (!pending) return next();
+  const text = ctx.message?.text;
+  if (!text || text.startsWith('/')) return next();
+  delete ctx.session.awaitingTemplateName;
+  try { await ctx.deleteMessage(); } catch (e) {}
+  await saveTemplateWithName(ctx, pending.draftId, pending.category, text.slice(0, 100));
+});
+
+async function saveTemplateWithName(ctx, draftId, category, name) {
+  const draft = await AuctionDraft.findById(draftId);
+  if (!draft) { await ctx.reply('❌ Черновик не найден'); return; }
   try {
     const { template, created } = await templateService.saveTemplate(
-      ctx.from.id, draft.category, data
+      ctx.from.id, category, draft.data, name
     );
-
     const msg = await ctx.reply(
       created
-        ? `💾 *Шаблон сохранён!*\n\nИмя: *${template.name}*\nID: #${template._id.toString().slice(-6)}\n\n` +
-          `Найти все шаблоны можно в разделе «📋 Мои аукционы» → «📁 Шаблоны».`
+        ? `💾 *Шаблон сохранён!*\n\nИмя: *${template.name}*\n\nНайти все шаблоны можно в разделе «📋 Мои аукционы» → «📁 Шаблоны».`
         : `💾 *Шаблон обновлён!*\n\nИмя: *${template.name}*`,
       { parse_mode: 'Markdown' }
     );
@@ -39,4 +79,4 @@ bot.action('save_template', async (ctx) => {
     console.error('Save template error:', error);
     await ctx.reply('❌ Ошибка при сохранении шаблона');
   }
-});
+}

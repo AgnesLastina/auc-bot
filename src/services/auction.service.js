@@ -78,6 +78,12 @@ class AuctionService {
     const draft = await AuctionDraft.findById(draftId);
     if (!draft) throw new Error('Draft not found');
 
+    // ✅ Проверка даты окончания
+    const endDate = draft.data?.endDate ? new Date(draft.data.endDate) : null;
+    if (!endDate || endDate.getTime() <= Date.now()) {
+      throw new Error('Дата окончания аукциона в прошлом. Обновите дату окончания перед публикацией.');
+    }
+
     const auction = await Auction.create({
       draftId: draft._id,
       userId: draft.userId,
@@ -94,6 +100,13 @@ class AuctionService {
       await this.publishAuctionToChannel(auction);
     } catch (error) {
       console.error('Failed to publish auction to channel:', error);
+      // ✅ Откат: аукцион скрыт, черновик не одобрен
+      auction.status = 'hidden';
+      await auction.save();
+      draft.status = 'needs_revision';
+      draft.revisionComment = 'Ошибка публикации в канал: ' + error.message;
+      await draft.save();
+      throw error;
     }
 
     draft.status = 'approved';
@@ -211,8 +224,15 @@ class AuctionService {
     if (auction.status !== 'active') throw new Error('Аукцион не активен');
     if (auction.userId === userId) throw new Error('Продавец не может делать ставки');
 
+    const hasBids = (auction.bids || []).length > 0;
+    const startPrice = parsePrice(auction.data.startPrice) || 0;
     const currentBid = auction.currentBid || 0;
-    if (amount <= currentBid) throw new Error('Ставка должна быть больше текущей');
+
+    if (!hasBids) {
+      if (amount < startPrice) throw new Error('Ставка должна быть не меньше стартовой');
+    } else {
+      if (amount <= currentBid) throw new Error('Ставка должна быть больше текущей');
+    }
 
     auction.currentBid = amount;
     auction.currentBidDisplay = originalText;
@@ -239,8 +259,17 @@ class AuctionService {
     if (auction.userId === userId) throw new Error('Продавец не может выкупить свой аукцион');
     if (auction.data.autoBuyout !== 'да') throw new Error('Автовыкуп недоступен');
 
+    // ✅ Проверка бана
+    const user = await User.findOne({ telegramId: userId });
+    if (user?.isAuctionBanned) throw new Error('Вы заблокированы в аукционах');
+
     const buyoutPriceDisplay = auction.data.autoBuyoutPrice;
     const buyoutPrice = parsePrice(buyoutPriceDisplay);
+
+    // ✅ Выкуп должен быть больше текущей ставки
+    if (auction.currentBid && buyoutPrice <= auction.currentBid) {
+      throw new Error('Сумма автовыкупа должна быть больше текущей ставки');
+    }
 
     auction.status = 'ended';
     auction.endedBy = 'buyout';

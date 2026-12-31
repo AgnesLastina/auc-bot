@@ -1,4 +1,3 @@
-// src/bot/handlers/callback/publish.js
 const bot = require('../../bot');
 const auctionService = require('../../../services/auction.service');
 const templateService = require('../../../services/template.service');
@@ -23,6 +22,17 @@ bot.action('action_publish', async (ctx) => {
 
   const m = validateRequiredFields(d.category, d.data);
   if (m.length > 0) { await ctx.reply(formatMissingFields(m)); return; }
+
+  // ✅ Проверка даты окончания
+  const endDate = d.data?.endDate ? new Date(d.data.endDate) : null;
+  if (!endDate || endDate.getTime() <= Date.now()) {
+    await ctx.reply(
+      '❌ *Дата окончания аукциона уже прошла!*\n\n' +
+      'Измените дату окончания через кнопку «📅 Конец аукциона» и попробуйте снова.',
+      { parse_mode: 'Markdown' }
+    );
+    return;
+  }
 
   const isManual = !!s.manualMode;
 
@@ -81,7 +91,7 @@ bot.action('action_publish', async (ctx) => {
       return;
     } catch (err) {
       console.error('Skip-verification publish error:', err);
-      await ctx.reply('⚠️ Не удалось опубликовать автоматически. Отправляю на проверку.');
+      await ctx.reply('⚠️ Не удалось опубликовать автоматически: ' + err.message + '\nОтправляю на проверку.');
     }
   }
 
@@ -114,6 +124,13 @@ bot.action(/^fix_draft_(.+)$/, async (ctx) => {
   await ctx.answerCbQuery();
   await ctx.deleteMessage();
   if (!d) { await ctx.reply('❌ Черновик не найден'); return; }
+
+  // ✅ Проверка владельца
+  if (d.userId !== ctx.from.id) {
+    await ctx.reply('❌ Нет доступа к этому черновику');
+    return;
+  }
+
   if (d.status !== 'needs_revision') { await ctx.reply('❌ Не требует доработки'); return; }
   d.status = 'draft';
   d.revisionComment = null;

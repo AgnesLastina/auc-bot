@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const bot = require('../bot');
 const Auction = require('../../db/models/Auction');
 const User = require('../../db/models/User');
@@ -10,9 +11,26 @@ const { Markup } = require('telegraf');
 
 console.log('bids.js loaded!');
 
+const MENU_BUTTONS = [
+  '🛒 Создать аукцион', '📋 Мои аукционы', '🎯 Активные участия',
+  '👤 Профиль', '🔔 Настройки уведомлений', '🆘 Поддержка / Спор',
+  '👑 Админ-панель', '👤 Обычное меню', '📝 Ожидают проверки',
+  '🟢 Активные аукционы', '🚫 Заблокированные', '📋 Логи модерации',
+  '⚙️ Настройки бота', '🏆 Рейтинг', '💰 Баланс'
+];
+
+function isInvalidId(id) {
+  return !mongoose.isValidObjectId(id);
+}
+
 // ============ СДЕЛАТЬ СТАВКУ ============
 const handleBid = async (ctx, auctionId) => {
   const userId = ctx.from.id;
+
+  if (isInvalidId(auctionId)) {
+    await ctx.reply('❌ Аукцион не найден');
+    return;
+  }
 
   try {
     const auction = await Auction.findById(auctionId);
@@ -76,6 +94,11 @@ const handleBid = async (ctx, auctionId) => {
 const handleWatch = async (ctx, auctionId) => {
   const userId = ctx.from.id;
 
+  if (isInvalidId(auctionId)) {
+    await ctx.reply('❌ Аукцион не найден');
+    return;
+  }
+
   try {
     const auction = await Auction.findById(auctionId);
     if (!auction) {
@@ -109,6 +132,11 @@ const handleWatch = async (ctx, auctionId) => {
 // ============ ОТМЕНИТЬ СТАВКУ ============
 const handleCancelBid = async (ctx, auctionId) => {
   const userId = ctx.from.id;
+
+  if (isInvalidId(auctionId)) {
+    await ctx.reply('❌ Аукцион не найден');
+    return;
+  }
 
   try {
     const auction = await Auction.findById(auctionId);
@@ -154,6 +182,13 @@ const handleCancelBid = async (ctx, auctionId) => {
     await ctx.reply('✅ Ваша ставка отменена');
     await schedulerService.updateChannelPost(auction);
 
+    // Уведомляем о смене лидера (продавец, новый лидер, остальные участники, watchers)
+    try {
+      await notificationService.notifyNewBid(auction, null);
+    } catch (e) {
+      console.error('notifyNewBid after cancel error:', e.message);
+    }
+
   } catch (error) {
     console.error('Cancel bid error:', error);
     await ctx.reply('❌ Произошла ошибка при отмене ставки');
@@ -163,6 +198,11 @@ const handleCancelBid = async (ctx, auctionId) => {
 // ============ АВТОВЫКУП ============
 const handleBuyout = async (ctx, auctionId) => {
   const userId = ctx.from.id;
+
+  if (isInvalidId(auctionId)) {
+    await ctx.reply('❌ Аукцион не найден');
+    return;
+  }
 
   try {
     const auction = await Auction.findById(auctionId);
@@ -292,12 +332,25 @@ bot.action('cancel_bid_action', async (ctx) => {
 
 // ============ ОБРАБОТКА ВВОДА ПОЛЬЗОВАТЕЛЯ ============
 bot.on('text', async (ctx, next) => {
+  const textRaw = ctx.message?.text || '';
   const biddingAuctionId = ctx.session?.biddingAuctionId;
   const buyoutAuctionId = ctx.session?.buyoutAuctionId;
   const pendingBuyoutConfirm = ctx.session?.pendingBuyoutConfirm;
 
+  // Если пользователь передумал (команда или кнопка меню) — сбрасываем ожидание ставки
+  if (biddingAuctionId || buyoutAuctionId || pendingBuyoutConfirm) {
+    const isCommand = textRaw.startsWith('/');
+    const isMenuButton = MENU_BUTTONS.includes(textRaw);
+    if (isCommand || isMenuButton) {
+      delete ctx.session.biddingAuctionId;
+      delete ctx.session.buyoutAuctionId;
+      delete ctx.session.pendingBuyoutConfirm;
+      return next();
+    }
+  }
+
   if (buyoutAuctionId) {
-    const text = ctx.message.text.toLowerCase().trim();
+    const text = textRaw.toLowerCase().trim();
 
     if (text === 'да' || text === 'yes') {
       await confirmBuyout(ctx, buyoutAuctionId);
@@ -311,7 +364,7 @@ bot.on('text', async (ctx, next) => {
   }
 
   if (pendingBuyoutConfirm) {
-    const text = ctx.message.text.toLowerCase().trim();
+    const text = textRaw.toLowerCase().trim();
 
     if (text === 'да' || text === 'yes') {
       await confirmBuyout(ctx, pendingBuyoutConfirm.auctionId);
@@ -339,7 +392,7 @@ bot.on('text', async (ctx, next) => {
     return next();
   }
 
-  const text = ctx.message.text;
+  const text = textRaw;
   const amount = parsePrice(text);
 
   if (isNaN(amount) || amount <= 0) {
@@ -355,7 +408,15 @@ bot.on('text', async (ctx, next) => {
       return;
     }
 
-    const currentBid = auction.currentBid || parsePrice(auction.data.startPrice) || 0;
+    if (auction.status !== 'active') {
+      await ctx.reply('❌ Аукцион не активен');
+      delete ctx.session.biddingAuctionId;
+      return;
+    }
+
+    const startPrice = parsePrice(auction.data.startPrice) || 0;
+    const hasBids = (auction.bids || []).length > 0;
+    const currentBid = auction.currentBid || startPrice || 0;
     const minStep = parsePrice(auction.data.minStep) || 1;
 
     const hasBuyout = auction.data.autoBuyout === 'да' && auction.data.autoBuyoutPrice;
@@ -386,14 +447,21 @@ bot.on('text', async (ctx, next) => {
       return;
     }
 
-    if (amount <= currentBid) {
-      await ctx.reply(`❌ Ставка должна быть больше текущей (${auction.currentBidDisplay || currentBid})`);
-      return;
-    }
-
-    if (amount < currentBid + minStep && currentBid > 0) {
-      await ctx.reply(`❌ Минимальный шаг ставки: ${auction.data.minStep || minStep}`);
-      return;
+    // Если ставок ещё нет — разрешаем поставить ровно стартовую цену
+    if (!hasBids) {
+      if (amount < startPrice) {
+        await ctx.reply(`❌ Ставка должна быть не меньше стартовой (${auction.data.startPrice})`);
+        return;
+      }
+    } else {
+      if (amount <= currentBid) {
+        await ctx.reply(`❌ Ставка должна быть больше текущей (${auction.currentBidDisplay || currentBid})`);
+        return;
+      }
+      if (amount < currentBid + minStep) {
+        await ctx.reply(`❌ Минимальный шаг ставки: ${auction.data.minStep || minStep}`);
+        return;
+      }
     }
 
     const previousLeader = auction.currentLeader;

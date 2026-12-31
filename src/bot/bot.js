@@ -100,6 +100,8 @@ bot.catch((err, ctx) => {
   console.error('=== ERROR ===');
   console.error('Type:', ctx.updateType);
   console.error('Message:', err.message);
+  // ✅ Логируем stack для отладки
+  console.error('Stack:', err.stack);
 
   if (err.message?.includes('query is too old')) return;
   if (err.message?.includes('message to delete not found')) return;
