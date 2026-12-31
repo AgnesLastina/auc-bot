@@ -53,7 +53,6 @@ const auctionBidKeyboard = (auctionId, hasBuyout, category = null) => {
   return Markup.inlineKeyboard(buttons);
 };
 
-// ✅ Админ-панель — с кнопкой «⚙️ Настройки бота»
 const adminPanelKeyboard = () => {
   return Markup.keyboard([
     ['📝 Ожидают проверки', '🟢 Активные аукционы'],
@@ -93,7 +92,6 @@ function adminModerationKeyboard(draftId) {
   ]);
 }
 
-// Клавиатура настроек бота
 function botSettingsKeyboard(settings) {
   const publishModeLabel = settings.publishMode === 'auto'
     ? '🚀 Режим: АВТО-публикация'
@@ -103,9 +101,14 @@ function botSettingsKeyboard(settings) {
     ? '✅ Автопроверка: ВКЛ'
     : '❌ Автопроверка: ВЫКЛ';
 
+  const chatLabel = settings.cancelledBidsChatId
+    ? `💬 Чат отмен: ${settings.cancelledBidsChatId}`
+    : '💬 Чат отмен: не задан';
+
   return Markup.inlineKeyboard([
     [Markup.button.callback(publishModeLabel, 'settings_toggle_publish')],
     [Markup.button.callback(autoVerifyLabel, 'settings_toggle_verify')],
+    [Markup.button.callback(chatLabel, 'settings_set_cancel_chat')],
     [Markup.button.callback('◀️ Назад', 'settings_back')]
   ]);
 }

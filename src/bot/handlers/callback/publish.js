@@ -13,12 +13,28 @@ const safeDeleteCurrentMessage = async (ctx) => {
   try { await ctx.deleteMessage(); } catch (e) {}
 };
 
+// ✅ Гарантируем, что paramPhotos/mainPhoto в d.data — массивы/строки
+function normalizePhotos(d) {
+  const data = { ...(d.data || {}) };
+  if (!Array.isArray(data.paramPhotos)) {
+    data.paramPhotos = Array.isArray(d.paramPhotos) ? d.paramPhotos : [];
+  }
+  if (!data.mainPhoto && d.mainPhoto) {
+    data.mainPhoto = d.mainPhoto;
+  }
+  d.data = data;
+  return d;
+}
+
 bot.action('action_publish', async (ctx) => {
   await ctx.answerCbQuery();
   const s = stateManager.getState(ctx);
   if (!s?.draftId) { await ctx.reply('❌ Черновик не найден'); stateManager.clearState(ctx); return; }
-  const d = await AuctionDraft.findById(s.draftId);
+  let d = await AuctionDraft.findById(s.draftId);
   if (!d) { await ctx.reply('❌ Черновик не найден'); stateManager.clearState(ctx); return; }
+
+  d = normalizePhotos(d);
+  await d.save();
 
   const m = validateRequiredFields(d.category, d.data);
   if (m.length > 0) { await ctx.reply(formatMissingFields(m)); return; }
@@ -49,7 +65,6 @@ bot.action('action_publish', async (ctx) => {
     }
   }
 
-  // ✅ Проверка: шаблон использован без изменений и уже был одобрен
   let skipVerification = false;
   if (isManual) {
     try {

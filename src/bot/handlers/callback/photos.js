@@ -39,6 +39,13 @@ bot.action('photo_menu_main', async (ctx) => {
   }
   buttons.push([Markup.button.callback('◀️ Назад', 'photo_menu_back')]);
 
+  // ✅ Показываем текущее основное фото
+  if (mainPhotoExists) {
+    try {
+      await ctx.replyWithPhoto(draft.data.mainPhoto, { caption: '📷 Основное фото' });
+    } catch (e) {}
+  }
+
   const msg = await ctx.reply(
     `📷 Основное фото\n\nСтатус: ${mainPhotoExists ? '✅ Установлено' : '❌ Отсутствует'}\n\nОсновное фото отображается в аукционе.`,
     Markup.inlineKeyboard(buttons)
@@ -77,6 +84,23 @@ bot.action('photo_menu_params', async (ctx) => {
 
   const paramPhotos = draft.data.paramPhotos || [];
   const count = paramPhotos.length;
+
+  // ✅ Показываем сами фото параметров
+  if (count > 0) {
+    try {
+      if (count === 1) {
+        await ctx.replyWithPhoto(paramPhotos[0], { caption: '📋 Фото параметров (1/10)' });
+      } else {
+        const media = paramPhotos.map((id, i) => ({
+          type: 'photo',
+          media: id,
+          caption: i === 0 ? `📋 Фото параметров (${count}/10)` : ''
+        }));
+        await ctx.replyWithMediaGroup(media);
+      }
+    } catch (e) {}
+  }
+
   const buttons = [[Markup.button.callback('➕ Добавить', 'photo_params_add')]];
 
   if (count > 0) {

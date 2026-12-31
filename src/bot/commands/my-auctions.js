@@ -8,6 +8,120 @@ const { Markup } = require('telegraf');
 const keyboards = require('../keyboards/main');
 const { lastBotMsgId, isAdmin, replyWithKeyboard } = require('./_utils');
 
+const PARTICIPATION_PAGE_SIZE = 5;
+
+// ---------- Активные участия (с пагинацией) ----------
+async function renderParticipationsPage(ctx, page = 0) {
+  const all = await Auction.find({ 'bids.userId': ctx.from.id, status: 'active' }).sort({ endDate: 1 });
+  if (!all.length) {
+    const msg = await ctx.reply('Вы пока не участвуете ни в одном аукционе.', Markup.inlineKeyboard([[Markup.button.callback('❌ Закрыть', 'close_my_auctions')]]));
+    lastBotMsgId.set(ctx.from.id, msg.message_id);
+    return;
+  }
+
+  const maxPage = Math.max(0, Math.ceil(all.length / PARTICIPATION_PAGE_SIZE) - 1);
+  const safePage = Math.min(Math.max(0, page), maxPage);
+  const slice = all.slice(safePage * PARTICIPATION_PAGE_SIZE, safePage * PARTICIPATION_PAGE_SIZE + PARTICIPATION_PAGE_SIZE);
+
+  const map = {};
+  let message = `🎯 *Ваши активные участия* (стр. ${safePage + 1}/${maxPage + 1})\n\n`;
+
+  slice.forEach((a, i) => {
+    const globalIdx = safePage * PARTICIPATION_PAGE_SIZE + i + 1;
+    map[globalIdx] = a._id.toString();
+
+    const myBid = a.bids.filter(b => b.userId === ctx.from.id).sort((x,y)=>y.amount-x.amount)[0];
+    const isLead = a.currentLeader?.userId === ctx.from.id;
+    message += `${globalIdx}. ${isLead ? '👑' : '💰'} ${a.data.name || a.data.species || 'Аукцион'}\n` +
+      `   Ваша ставка: ${myBid?.originalText || myBid?.amount || 0}\n` +
+      `   Текущая: ${a.currentBidDisplay || a.currentBid || a.data.startPrice || '0'} ${a.data.currency || ''}\n\n`;
+  });
+
+  ctx.session.participationMap = map;
+  ctx.session.participationPage = safePage;
+
+  const buttons = [];
+  // Кнопки с номерами (глобальные индексы)
+  const row = [];
+  slice.forEach((a, i) => {
+    const globalIdx = safePage * PARTICIPATION_PAGE_SIZE + i + 1;
+    row.push(Markup.button.callback(`${globalIdx}`, `participation_${globalIdx}`));
+    if (row.length === 3) { buttons.push(row.slice()); row.length = 0; }
+  });
+  if (row.length) buttons.push(row);
+
+  // Навигация
+  const nav = [];
+  if (safePage > 0) nav.push(Markup.button.callback('◀️ Назад', `participation_page_${safePage - 1}`));
+  if (safePage < maxPage) nav.push(Markup.button.callback('Вперёд ▶️', `participation_page_${safePage + 1}`));
+  if (nav.length) buttons.push(nav);
+
+  buttons.push([Markup.button.callback('❌ Закрыть', 'close_my_auctions')]);
+
+  // Редактируем или шлём новое
+  if (ctx.callbackQuery) {
+    try {
+      await ctx.editMessageText(message, {
+        parse_mode: 'Markdown',
+        disable_web_page_preview: true,
+        ...Markup.inlineKeyboard(buttons)
+      });
+      return;
+    } catch (e) {}
+  }
+  const msg = await ctx.reply(message, {
+    parse_mode: 'Markdown',
+    disable_web_page_preview: true,
+    ...Markup.inlineKeyboard(buttons)
+  });
+  lastBotMsgId.set(ctx.from.id, msg.message_id);
+}
+
+bot.hears('🎯 Активные участия', async (ctx) => {
+  try {
+    await renderParticipationsPage(ctx, 0);
+  } catch (e) { await replyWithKeyboard(ctx, 'Ошибка.'); }
+});
+
+bot.action(/^participation_page_(\d+)$/, async (ctx) => {
+  await ctx.answerCbQuery();
+  const page = parseInt(ctx.match[1], 10) || 0;
+  await renderParticipationsPage(ctx, page);
+});
+
+bot.action(/^participation_(\d+)$/, async (ctx) => {
+  const idx = parseInt(ctx.match[1], 10);
+  const id = (ctx.session?.participationMap || {})[idx];
+  await ctx.answerCbQuery(); try { await ctx.deleteMessage(); } catch (e) {}
+  if (!id) return replyWithKeyboard(ctx, '❌ Не найден');
+  const a = await Auction.findById(id);
+  if (!a) return replyWithKeyboard(ctx, '❌ Не найден');
+
+  let text = `💰 *СТАВКА*\n\nЛот: ${a.data.name || a.data.species || 'Аукцион'}\nТекущая ставка: ${a.currentBidDisplay || a.currentBid || a.data.startPrice || '0'} ${a.data.currency || ''}\n`;
+  if (a.data.autoBuyout === 'да' && a.data.autoBuyoutPrice) text += `⚡ Автовыкуп: ${a.data.autoBuyoutPrice} ${a.data.currency || ''}\n`;
+  text += `Минимальный шаг: ${a.data.minStep || 'не указан'}\n`;
+
+  ctx.session.selectedParticipationId = id;
+  const msg = await ctx.reply(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('❌ Отменить ставку', `cancel_bid_from_participation_${id}`)], [Markup.button.callback('🔔 Подписаться', `watch_from_participation_${id}`)], [Markup.button.callback('◀️ Назад', 'active_participations_back')]]) });
+  lastBotMsgId.set(ctx.from.id, msg.message_id);
+});
+
+bot.action('active_participations_back', async (ctx) => {
+  await ctx.answerCbQuery(); try { await ctx.deleteMessage(); } catch (e) {}
+  await renderParticipationsPage(ctx, ctx.session?.participationPage || 0);
+});
+
+bot.action(/^cancel_bid_from_participation_(.+)$/, async (ctx) => {
+  await ctx.answerCbQuery(); await ctx.deleteMessage();
+  await require('../handlers/bids').handleCancelBid(ctx, ctx.match[1]);
+});
+
+bot.action(/^watch_from_participation_(.+)$/, async (ctx) => {
+  await ctx.answerCbQuery(); await ctx.deleteMessage();
+  await require('../handlers/bids').handleWatch(ctx, ctx.match[1]);
+});
+
+// ---------- Мои аукционы ----------
 bot.hears('📋 Мои аукционы', async (ctx) => {
   try {
     const auctions = await Auction.find({ userId: ctx.from.id, status: 'active' }).sort({ createdAt: -1 });
@@ -35,7 +149,7 @@ bot.hears('📋 Мои аукционы', async (ctx) => {
 });
 
 bot.action('close_my_auctions', async (ctx) => {
-  await ctx.answerCbQuery(); await ctx.deleteMessage();
+  await ctx.answerCbQuery(); try { await ctx.deleteMessage(); } catch (e) {}
   await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
 });
 
@@ -95,11 +209,10 @@ bot.action(/^confirm_cancel_auction_(.+)$/, async (ctx) => {
       { isAuctionBanned: true, auctionBanReason: 'Отмена со ставками', auctionBanUntil: new Date(Date.now() + 7*24*60*60*1000) }
     );
 
-    // ✅ Лог бана
     try {
       await ModerationLog.create({
         auctionId: a._id,
-        adminId: a.userId, // инициатор — продавец (самобан)
+        adminId: a.userId,
         targetUserId: a.userId,
         action: 'ban',
         reason: 'Отмена аукциона со ставками'
@@ -112,7 +225,6 @@ bot.action(/^confirm_cancel_auction_(.+)$/, async (ctx) => {
   const schedulerService = require('../../services/scheduler.service');
   await schedulerService.updateChannelPost(a);
 
-  // Уведомить участников
   try {
     const participantIds = new Set((a.bids || []).map(b => b.userId));
     for (const uid of participantIds) {
@@ -140,59 +252,6 @@ bot.action(/^early_end_auction_(.+)$/, async (ctx) => {
   await schedulerService.updateChannelPost(a);
   await require('../../services/notification.service').notifyAuctionEnded(a);
   await replyWithKeyboard(ctx, '✅ Аукцион завершён досрочно.');
-});
-
-bot.hears('🎯 Активные участия', async (ctx) => {
-  try {
-    const parts = await Auction.find({ 'bids.userId': ctx.from.id, status: 'active' }).sort({ endDate: 1 });
-    if (!parts.length) return replyWithKeyboard(ctx, 'Вы пока не участвуете ни в одном аукционе.');
-    let message = '🎯 *Ваши активные участия:*\n\n';
-    const map = {}; let idx = 1;
-    for (const a of parts) {
-      const myBid = a.bids.filter(b => b.userId === ctx.from.id).sort((x,y)=>y.amount-x.amount)[0];
-      const isLead = a.currentLeader?.userId === ctx.from.id;
-      map[idx] = a._id.toString();
-      message += `${idx}. ${isLead ? '👑' : '💰'} ${a.data.name || a.data.species || 'Аукцион'}\n   Ваша ставка: ${myBid?.originalText || myBid?.amount || 0}\n   Текущая: ${a.currentBidDisplay || a.currentBid || a.data.startPrice || '0'} ${a.data.currency || ''}\n   ID: #${a._id.toString().slice(-6)}\n\n`;
-      idx++;
-    }
-    ctx.session.participationMap = map;
-    await replyWithKeyboard(ctx, message, { parse_mode: 'Markdown', disable_web_page_preview: true, ...Markup.inlineKeyboard([[Markup.button.callback('📌 Выбрать', 'select_participation')]]) });
-  } catch (e) { await replyWithKeyboard(ctx, 'Ошибка.'); }
-});
-
-bot.action('select_participation', async (ctx) => {
-  await ctx.answerCbQuery(); try { await ctx.deleteMessage(); } catch (e) {}
-  const count = Object.keys(ctx.session?.participationMap || {}).length;
-  if (!count) return replyWithKeyboard(ctx, 'Нет участий.');
-  const btns = [];
-  for (let i = 1; i <= count; i++) btns.push([Markup.button.callback(`${i}`, `participation_${i}`)]);
-  btns.push([Markup.button.callback('◀️ Назад', 'back_to_main')]);
-  const msg = await ctx.reply('Выберите номер:', Markup.inlineKeyboard(btns));
-  lastBotMsgId.set(ctx.from.id, msg.message_id);
-});
-
-bot.action(/^participation_(\d+)$/, async (ctx) => {
-  const id = (ctx.session?.participationMap || {})[parseInt(ctx.match[1])];
-  await ctx.answerCbQuery(); try { await ctx.deleteMessage(); } catch (e) {}
-  if (!id) return replyWithKeyboard(ctx, '❌ Не найден');
-  const a = await Auction.findById(id);
-  if (!a) return replyWithKeyboard(ctx, '❌ Не найден');
-  let text = `💰 *СТАВКА*\n\nЛот: ${a.data.name || a.data.species || 'Аукцион'}\nТекущая ставка: ${a.currentBidDisplay || a.currentBid || a.data.startPrice || '0'} ${a.data.currency || ''}\n`;
-  if (a.data.autoBuyout === 'да' && a.data.autoBuyoutPrice) text += `⚡ Автовыкуп: ${a.data.autoBuyoutPrice} ${a.data.currency || ''}\n`;
-  text += `Минимальный шаг: ${a.data.minStep || 'не указан'}\n`;
-  ctx.session.selectedParticipationId = id;
-  const msg = await ctx.reply(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('❌ Отменить ставку', `cancel_bid_from_participation_${id}`)], [Markup.button.callback('🔔 Подписаться', `watch_from_participation_${id}`)]]) });
-  lastBotMsgId.set(ctx.from.id, msg.message_id);
-});
-
-bot.action(/^cancel_bid_from_participation_(.+)$/, async (ctx) => {
-  await ctx.answerCbQuery(); await ctx.deleteMessage();
-  await require('../handlers/bids').handleCancelBid(ctx, ctx.match[1]);
-});
-
-bot.action(/^watch_from_participation_(.+)$/, async (ctx) => {
-  await ctx.answerCbQuery(); await ctx.deleteMessage();
-  await require('../handlers/bids').handleWatch(ctx, ctx.match[1]);
 });
 
 module.exports = {};

@@ -5,6 +5,8 @@ const User = require('../../db/models/User');
 const auctionService = require('../../services/auction.service');
 const notificationService = require('../../services/notification.service');
 const schedulerService = require('../../services/scheduler.service');
+const settingsService = require('../../services/settings.service');
+const keyboards = require('../keyboards/main');
 const config = require('../../config');
 const { parsePrice } = require('../../utils/validators');
 const { Markup } = require('telegraf');
@@ -18,6 +20,8 @@ const MENU_BUTTONS = [
   '🟢 Активные аукционы', '🚫 Заблокированные', '📋 Логи модерации',
   '⚙️ Настройки бота', '🏆 Рейтинг', '💰 Баланс'
 ];
+
+const isAdmin = (ctx) => config.ADMIN_IDS.includes(ctx.from?.id);
 
 function isInvalidId(id) {
   return !mongoose.isValidObjectId(id);
@@ -161,6 +165,15 @@ const handleCancelBid = async (ctx, auctionId) => {
       return;
     }
 
+    // ✅ Запоминаем отменённую ставку для уведомления админов
+    const lastBid = auction.bids
+      .filter(b => b.userId === userId)
+      .sort((a, b) => b.amount - a.amount)[0];
+    const cancelledAmount = lastBid?.originalText || lastBid?.amount || auction.currentBidDisplay || auction.currentBid;
+    const cancelledCurrency = auction.data.currency || '';
+    const auctionLink = auction.channelPostUrl || `https://t.me/c/${config.CHANNEL_ID.toString().replace('-100', '')}/${auction.channelMessageId}`;
+    const lotName = auction.data.name || auction.data.species || 'Аукцион';
+
     const lastBidIndex = auction.bids.findIndex(b => b.userId === userId);
     if (lastBidIndex !== -1) {
       auction.bids.splice(lastBidIndex, 1);
@@ -180,9 +193,36 @@ const handleCancelBid = async (ctx, auctionId) => {
     await auction.save();
 
     await ctx.reply('✅ Ваша ставка отменена');
+    await replyWithKeyboardFallback(ctx);
     await schedulerService.updateChannelPost(auction);
 
-    // Уведомляем о смене лидера (продавец, новый лидер, остальные участники, watchers)
+    // ✅ Уведомление админам в чат отменённых ставок
+    try {
+      const settings = await settingsService.get();
+      const chatId = settings.cancelledBidsChatId;
+      if (chatId) {
+        const who = ctx.from.username ? `@${ctx.from.username}` : `ID ${userId}`;
+        const cancelText =
+          `🚫 *Ставка отменена*\n\n` +
+          `📦 Лот: ${lotName}\n` +
+          `💸 Отменённая ставка: *${cancelledAmount}* ${cancelledCurrency}\n` +
+          `👤 Участник: ${who} (${userId})\n\n` +
+          `[🔗 Перейти к аукциону](${auctionLink})`;
+        const kb = Markup.inlineKeyboard([
+          [Markup.button.url('👤 Профиль участника', `tg://user?id=${userId}`)],
+          [Markup.button.url('💬 Написать участнику', `tg://openmessage?user_id=${userId}`)]
+        ]);
+        try {
+          await ctx.telegram.sendMessage(chatId, cancelText, { parse_mode: 'Markdown', disable_web_page_preview: true, ...kb });
+        } catch (e) {
+          console.error('Send cancelled bid to admin chat error:', e.message);
+        }
+      }
+    } catch (e) {
+      console.error('Cancelled bid notify error:', e.message);
+    }
+
+    // Уведомляем о смене лидера
     try {
       await notificationService.notifyNewBid(auction, null);
     } catch (e) {
@@ -194,6 +234,13 @@ const handleCancelBid = async (ctx, auctionId) => {
     await ctx.reply('❌ Произошла ошибка при отмене ставки');
   }
 };
+
+// Возврат клавиатуры (используется после действий)
+async function replyWithKeyboardFallback(ctx) {
+  try {
+    await ctx.reply('📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
+  } catch (e) {}
+}
 
 // ============ АВТОВЫКУП ============
 const handleBuyout = async (ctx, auctionId) => {
@@ -337,7 +384,6 @@ bot.on('text', async (ctx, next) => {
   const buyoutAuctionId = ctx.session?.buyoutAuctionId;
   const pendingBuyoutConfirm = ctx.session?.pendingBuyoutConfirm;
 
-  // Если пользователь передумал (команда или кнопка меню) — сбрасываем ожидание ставки
   if (biddingAuctionId || buyoutAuctionId || pendingBuyoutConfirm) {
     const isCommand = textRaw.startsWith('/');
     const isMenuButton = MENU_BUTTONS.includes(textRaw);
@@ -357,6 +403,7 @@ bot.on('text', async (ctx, next) => {
     } else if (text === 'нет' || text === 'no') {
       delete ctx.session.buyoutAuctionId;
       await ctx.reply('❌ Автовыкуп отменён');
+      await replyWithKeyboardFallback(ctx);
     } else {
       await ctx.reply('Пожалуйста, ответьте "да" или "нет"');
     }
@@ -405,12 +452,14 @@ bot.on('text', async (ctx, next) => {
     if (!auction) {
       await ctx.reply('❌ Аукцион не найден');
       delete ctx.session.biddingAuctionId;
+      await replyWithKeyboardFallback(ctx);
       return;
     }
 
     if (auction.status !== 'active') {
       await ctx.reply('❌ Аукцион не активен');
       delete ctx.session.biddingAuctionId;
+      await replyWithKeyboardFallback(ctx);
       return;
     }
 
@@ -447,7 +496,6 @@ bot.on('text', async (ctx, next) => {
       return;
     }
 
-    // Если ставок ещё нет — разрешаем поставить ровно стартовую цену
     if (!hasBids) {
       if (amount < startPrice) {
         await ctx.reply(`❌ Ставка должна быть не меньше стартовой (${auction.data.startPrice})`);
@@ -479,6 +527,8 @@ bot.on('text', async (ctx, next) => {
     await auction.save();
 
     await ctx.reply(`✅ Ваша ставка ${text} принята!`);
+    // ✅ Возвращаем клавиатуру
+    await replyWithKeyboardFallback(ctx);
 
     await notificationService.notifyNewBid(auction, previousLeader);
     await schedulerService.updateChannelPost(auction);
@@ -489,6 +539,7 @@ bot.on('text', async (ctx, next) => {
     console.error('Bid processing error:', error);
     await ctx.reply('❌ Произошла ошибка при обработке ставки');
     delete ctx.session.biddingAuctionId;
+    await replyWithKeyboardFallback(ctx);
   }
 });
 
@@ -504,6 +555,7 @@ async function confirmBuyout(ctx, auctionId) {
     await pointsService.awardForSale(auction.userId, auction.currentBid);
 
     await ctx.reply('🎉 Поздравляем! Вы выкупили лот!');
+    await replyWithKeyboardFallback(ctx);
 
     await notificationService.notifyAuctionEnded(auction);
     await schedulerService.updateChannelPost(auction);
@@ -514,6 +566,7 @@ async function confirmBuyout(ctx, auctionId) {
   } catch (error) {
     console.error('Confirm buyout error:', error);
     await ctx.reply('❌ ' + error.message);
+    await replyWithKeyboardFallback(ctx);
     delete ctx.session.buyoutAuctionId;
     delete ctx.session.pendingBuyoutConfirm;
   }

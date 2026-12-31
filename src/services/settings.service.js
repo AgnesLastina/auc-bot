@@ -27,6 +27,16 @@ class SettingsService {
     return settings;
   }
 
+  // ✅ Установка чата для отменённых ставок
+  async setCancelledBidsChat(chatId, adminId) {
+    const settings = await this.get();
+    settings.cancelledBidsChatId = chatId || null;
+    settings.updatedAt = new Date();
+    settings.updatedBy = adminId;
+    await settings.save();
+    return settings;
+  }
+
   async isAutoPublish() {
     const settings = await this.get();
     return settings.publishMode === 'auto';

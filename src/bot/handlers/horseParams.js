@@ -4,6 +4,8 @@ const bot = require('../bot');
 const Auction = require('../../db/models/Auction');
 const AuctionDraft = require('../../db/models/AuctionDraft');
 const User = require('../../db/models/User');
+const keyboards = require('../keyboards/main');
+const config = require('../../config');
 
 bot.command('start', async (ctx, next) => {
   const startPayload = ctx.startPayload;
@@ -14,9 +16,9 @@ bot.command('start', async (ctx, next) => {
 
   const auctionId = startPayload.replace('params_', '');
 
-  // ✅ Проверка ObjectId
   if (!mongoose.isValidObjectId(auctionId)) {
     await ctx.reply('❌ Аукцион не найден');
+    await ctx.reply('📋 Главное меню', keyboards.mainMenuKeyboard(config.ADMIN_IDS.includes(ctx.from.id)));
     return;
   }
 
@@ -25,6 +27,7 @@ bot.command('start', async (ctx, next) => {
     if (!auction) auction = await AuctionDraft.findById(auctionId);
     if (!auction) {
       await ctx.reply('❌ Аукцион не найден');
+      await ctx.reply('📋 Главное меню', keyboards.mainMenuKeyboard(config.ADMIN_IDS.includes(ctx.from.id)));
       return;
     }
 
@@ -32,6 +35,7 @@ bot.command('start', async (ctx, next) => {
 
     if (allPhotos.length === 0) {
       await ctx.reply('❌ Для этой лошади нет дополнительных фото параметров');
+      await ctx.reply('📋 Главное меню', keyboards.mainMenuKeyboard(config.ADMIN_IDS.includes(ctx.from.id)));
       return;
     }
 
@@ -78,9 +82,13 @@ bot.command('start', async (ctx, next) => {
         }
       );
     }
+
+    // ✅ Возвращаем клавиатуру
+    await ctx.reply('📋 Главное меню', keyboards.mainMenuKeyboard(config.ADMIN_IDS.includes(ctx.from.id)));
   } catch (error) {
     console.error('Horse params error:', error);
     await ctx.reply('❌ Ошибка при загрузке параметров');
+    await ctx.reply('📋 Главное меню', keyboards.mainMenuKeyboard(config.ADMIN_IDS.includes(ctx.from.id)));
   }
 });
 

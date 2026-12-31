@@ -9,7 +9,6 @@ const AuctionDraft = require('../../db/models/AuctionDraft');
 const config = require('../../config');
 const { replyWithKeyboard, getAdminPanelText, isAdmin } = require('./_utils');
 
-// Удаление кнопок меню из чата (как было)
 bot.use(async (ctx, next) => {
   const txt = ctx.message?.text;
   if (txt && ctx.from?.id) {
@@ -31,7 +30,11 @@ async function handleShowParams(ctx, auctionId) {
     if (!auction) { await ctx.reply('❌ Аукцион не найден'); return; }
 
     const allPhotos = auction.allPhotos || auction.photos || auction.data?.paramPhotos || [];
-    if (allPhotos.length === 0) { await ctx.reply('❌ Для этой лошади нет дополнительных фото параметров'); return; }
+    if (allPhotos.length === 0) {
+      await ctx.reply('❌ Для этой лошади нет дополнительных фото параметров');
+      await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
+      return;
+    }
 
     const user = await User.findOne({ telegramId: auction.userId });
     const sellerInfo = user ? `@${user.username || 'нет'}` : 'неизвестен';
@@ -69,9 +72,13 @@ async function handleShowParams(ctx, auctionId) {
         reply_markup: { inline_keyboard: [[{ text: '🔗 Перейти к аукциону', url: auction.channelPostUrl }]] }
       });
     }
+
+    // ✅ Возвращаем клавиатуру
+    await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
   } catch (error) {
     console.error('Horse params error:', error);
     await ctx.reply('❌ Ошибка при загрузке параметров');
+    await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
   }
 }
 
