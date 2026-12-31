@@ -42,10 +42,22 @@ const load = (label, fn) => {
   }
 };
 
+// ===== Основные модули команд =====
+// start.js должен идти первым: он регистрирует bot.use (удаление кнопок меню) и bot.start
+load('_utils.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/_utils.js')));
 load('start.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/start.js')));
+load('menu.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/menu.js')));
+load('my-auctions.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/my-auctions.js')));
+load('admin-settings.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/admin-settings.js')));
+load('admin-panel.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/admin-panel.js')));
+load('admin-resets.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/admin-resets.js')));
+load('reports.js', () => safeRequire(path.resolve(__dirname, 'bot/commands/reports.js')));
+
+// ===== Хендлеры =====
 load('admin.js', () => safeRequire(path.resolve(__dirname, 'bot/handlers/admin.js')));
 load('bids.js', () => safeRequire(path.resolve(__dirname, 'bot/handlers/bids.js')));
 
+// ===== Отложенные обработчики =====
 setTimeout(() => {
   console.log('⏳ Загрузка отложенных обработчиков...');
 

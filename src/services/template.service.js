@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const AuctionTemplate = require('../db/models/AuctionTemplate');
+const { TEMPLATE_TTL_DAYS } = require('../db/models/AuctionTemplate');
 
 class TemplateService {
   computeHash(data = {}) {
@@ -31,6 +32,13 @@ class TemplateService {
     return crypto.createHash('sha256').update(json).digest('hex');
   }
 
+  buildDataWithPhotos(data = {}) {
+    const out = { ...data };
+    out.mainPhoto = data.mainPhoto || null;
+    out.paramPhotos = Array.isArray(data.paramPhotos) ? data.paramPhotos : [];
+    return out;
+  }
+
   async findVerifiedMatch(userId, data, category) {
     const hash = this.computeHash(data);
     return AuctionTemplate.findOne({
@@ -41,8 +49,21 @@ class TemplateService {
     });
   }
 
+  // ✅ Проверка: шаблон использован БЕЗ изменений (по хешу) и уже одобрялся
+  async isUnchangedVerified(userId, data, category) {
+    const hash = this.computeHash(data);
+    const tpl = await AuctionTemplate.findOne({
+      userId,
+      category,
+      contentHash: hash,
+      isVerified: true
+    });
+    return !!tpl;
+  }
+
   async saveTemplate(userId, category, data, name = null) {
     const hash = this.computeHash(data);
+    const dataWithPhotos = this.buildDataWithPhotos(data);
 
     let template = await AuctionTemplate.findOne({
       userId,
@@ -51,21 +72,28 @@ class TemplateService {
     });
 
     if (template) {
-      template.data = data;
+      template.data = dataWithPhotos;
       template.updatedAt = new Date();
+      if (!template.expiresAt) {
+        template.expiresAt = new Date(template.createdAt.getTime() + TEMPLATE_TTL_DAYS * 24 * 60 * 60 * 1000);
+      }
       await template.save();
       return { template, created: false };
     }
 
     const autoName = name || this.generateName(category, data);
+    const now = new Date();
 
     template = await AuctionTemplate.create({
       userId,
       category,
       name: autoName,
-      data,
+      data: dataWithPhotos,
       contentHash: hash,
-      isVerified: false
+      isVerified: false,
+      createdAt: now,
+      updatedAt: now,
+      expiresAt: new Date(now.getTime() + TEMPLATE_TTL_DAYS * 24 * 60 * 60 * 1000)
     });
 
     return { template, created: true };

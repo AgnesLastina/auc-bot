@@ -23,7 +23,6 @@ bot.action('action_publish', async (ctx) => {
   const m = validateRequiredFields(d.category, d.data);
   if (m.length > 0) { await ctx.reply(formatMissingFields(m)); return; }
 
-  // ✅ Проверка даты окончания
   const endDate = d.data?.endDate ? new Date(d.data.endDate) : null;
   if (!endDate || endDate.getTime() <= Date.now()) {
     await ctx.reply(
@@ -50,13 +49,14 @@ bot.action('action_publish', async (ctx) => {
     }
   }
 
+  // ✅ Проверка: шаблон использован без изменений и уже был одобрен
   let skipVerification = false;
   if (isManual) {
     try {
-      const verified = await templateService.findVerifiedMatch(ctx.from.id, d.data, d.category);
-      if (verified) {
+      const unchangedVerified = await templateService.isUnchangedVerified(ctx.from.id, d.data, d.category);
+      if (unchangedVerified) {
         skipVerification = true;
-        console.log(`✅ Найден верифицированный шаблон #${verified._id} — пропускаем проверку`);
+        console.log(`✅ Шаблон использован без изменений и уже верифицирован — публикуем сразу`);
       }
     } catch (e) {
       console.error('Template check error:', e.message);
@@ -70,7 +70,7 @@ bot.action('action_publish', async (ctx) => {
       try {
         await ctx.telegram.sendMessage(
           config.ADMIN_CHAT_ID,
-          `✅ *Аукцион опубликован автоматически (по шаблону).*\n\n` +
+          `✅ *Аукцион опубликован автоматически (по шаблону без изменений).*\n\n` +
           `🆔 ID: #${d._id.toString().slice(-6)}\n` +
           `👤 Продавец: @${ctx.from.username || 'нет'} | ${ctx.from.id}\n\n` +
           `[🔗 Перейти к посту](${auction.channelPostUrl || ''})`,
@@ -86,7 +86,7 @@ bot.action('action_publish', async (ctx) => {
       } catch (e) {}
 
       const isAdmin = config.ADMIN_IDS.includes(ctx.from.id);
-      await ctx.reply('✅ Опубликовано (по сохранённому шаблону).', keyboards.mainMenuKeyboard(isAdmin));
+      await ctx.reply('✅ Опубликовано (по сохранённому шаблону без изменений).', keyboards.mainMenuKeyboard(isAdmin));
       stateManager.clearState(ctx);
       return;
     } catch (err) {
@@ -125,7 +125,6 @@ bot.action(/^fix_draft_(.+)$/, async (ctx) => {
   await ctx.deleteMessage();
   if (!d) { await ctx.reply('❌ Черновик не найден'); return; }
 
-  // ✅ Проверка владельца
   if (d.userId !== ctx.from.id) {
     await ctx.reply('❌ Нет доступа к этому черновику');
     return;

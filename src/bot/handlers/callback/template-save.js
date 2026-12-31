@@ -21,7 +21,6 @@ bot.action('save_template', async (ctx) => {
     return;
   }
 
-  // ✅ Запрашиваем имя шаблона
   ctx.session.awaitingTemplateName = { draftId: draft._id, category: draft.category };
   const msg = await ctx.reply(
     '💾 *Сохранение шаблона*\n\nВведите название шаблона (до 100 символов) или нажмите «Авто», чтобы сгенерировать автоматически:',
@@ -64,14 +63,26 @@ bot.on('text', async (ctx, next) => {
 async function saveTemplateWithName(ctx, draftId, category, name) {
   const draft = await AuctionDraft.findById(draftId);
   if (!draft) { await ctx.reply('❌ Черновик не найден'); return; }
+
+  const dataToSave = {
+    ...draft.data,
+    mainPhoto: draft.data?.mainPhoto || null,
+    paramPhotos: Array.isArray(draft.data?.paramPhotos) ? draft.data.paramPhotos : []
+  };
+
   try {
     const { template, created } = await templateService.saveTemplate(
-      ctx.from.id, category, draft.data, name
+      ctx.from.id, category, dataToSave, name
     );
+    const photosCount = (template.data?.paramPhotos || []).length;
+    const expiresAt = template.expiresAt
+      ? new Date(template.expiresAt).toLocaleDateString('ru-RU')
+      : '';
+
     const msg = await ctx.reply(
       created
-        ? `💾 *Шаблон сохранён!*\n\nИмя: *${template.name}*\n\nНайти все шаблоны можно в разделе «📋 Мои аукционы» → «📁 Шаблоны».`
-        : `💾 *Шаблон обновлён!*\n\nИмя: *${template.name}*`,
+        ? `💾 *Шаблон сохранён!*\n\nИмя: *${template.name}*\n📸 Фото параметров: ${photosCount > 0 ? photosCount + ' шт.' : 'нет'}\n🗓 Удаление: *${expiresAt}*\n\nНайти все шаблоны можно в разделе «📋 Мои аукционы» → «📁 Шаблоны».`
+        : `💾 *Шаблон обновлён!*\n\nИмя: *${template.name}*\n📸 Фото параметров: ${photosCount > 0 ? photosCount + ' шт.' : 'нет'}\n🗓 Удаление: *${expiresAt}*`,
       { parse_mode: 'Markdown' }
     );
     stateManager.addTempMessage(ctx, msg.message_id);
