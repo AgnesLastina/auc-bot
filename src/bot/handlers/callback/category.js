@@ -32,7 +32,8 @@ async function showFillMethodChoice(ctx, draftId, category) {
   stateManager.addTempMessage(ctx, msg.message_id);
 }
 
-bot.action(/^category_(.+)$/, async (ctx) => {
+// ✅ Строгий регексп: только horse|accessory|potion
+bot.action(/^category_(horse|accessory|potion)$/, async (ctx) => {
   const category = ctx.match[1];
   const userId = ctx.from.id;
   await ctx.answerCbQuery();
