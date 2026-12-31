@@ -11,6 +11,14 @@ const { lastBotMsgId, isAdmin, replyWithKeyboard, getAdminPanelText } = require(
 
 const ACTIVE_PAGE_SIZE = 5;
 
+function escapeHtml(text) {
+  if (text === undefined || text === null) return '';
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 async function renderActiveAuctionsPage(ctx, page = 0) {
   const total = await Auction.countDocuments({ status: 'active' });
   if (!total) {
@@ -25,31 +33,31 @@ async function renderActiveAuctionsPage(ctx, page = 0) {
     .skip(safePage * ACTIVE_PAGE_SIZE)
     .limit(ACTIVE_PAGE_SIZE);
 
-  let msg = `🟢 *Активные аукционы* (стр. ${safePage + 1}/${maxPage + 1})\n\n`;
+  let msg = `<b>🟢 Активные аукционы</b> (стр. ${safePage + 1}/${maxPage + 1})\n\n`;
 
   for (const a of active) {
     const seller = await User.findOne({ telegramId: a.userId });
     const sellerInfo = seller?.username
-      ? `@${seller.username}`
+      ? `@${escapeHtml(seller.username)}`
       : `ID ${a.userId}`;
 
     const link = a.channelPostUrl || '';
-    const lot = a.data?.name || a.data?.species || 'Аукцион';
-    const currency = a.data?.currency || '';
-    const bid = a.currentBidDisplay || a.currentBid || a.data?.startPrice || '0';
+    const lot = escapeHtml(a.data?.name || a.data?.species || 'Аукцион');
+    const currency = escapeHtml(a.data?.currency || '');
+    const bid = escapeHtml(a.currentBidDisplay || a.currentBid || a.data?.startPrice || '0');
 
     const leader = a.currentLeader
       ? (a.currentLeader.username
-          ? `@${a.currentLeader.username}`
+          ? `@${escapeHtml(a.currentLeader.username)}`
           : `ID ${a.currentLeader.userId}`)
       : 'нет ставок';
 
-    msg += `📦 *${lot}*\n`;
+    msg += `📦 <b>${lot}</b>\n`;
     msg += `👤 Автор: ${sellerInfo}\n`;
     msg += `💰 Ставка: ${bid} ${currency}\n`;
     msg += `🏆 Лидер: ${leader}\n`;
     msg += `📅 Конец: ${moment(a.endDate).format('DD.MM.YYYY HH:mm')}\n`;
-    if (link) msg += `🔗 [Перейти к посту](${link})\n`;
+    if (link) msg += `🔗 <a href="${escapeHtml(link)}">Перейти к посту</a>\n`;
     msg += `\n`;
   }
 
@@ -64,11 +72,10 @@ async function renderActiveAuctionsPage(ctx, page = 0) {
 
   const kb = Markup.inlineKeyboard(buttons);
 
-  // Если вызвано из callback — редактируем сообщение, иначе шлём новое
   if (ctx.callbackQuery) {
     try {
       await ctx.editMessageText(msg, {
-        parse_mode: 'Markdown',
+        parse_mode: 'HTML',
         disable_web_page_preview: true,
         ...kb
       });
@@ -79,7 +86,7 @@ async function renderActiveAuctionsPage(ctx, page = 0) {
   }
 
   const m = await ctx.reply(msg, {
-    parse_mode: 'Markdown',
+    parse_mode: 'HTML',
     disable_web_page_preview: true,
     ...kb
   });
