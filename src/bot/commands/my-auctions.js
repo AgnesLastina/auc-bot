@@ -10,11 +10,15 @@ const { lastBotMsgId, isAdmin, replyWithKeyboard } = require('./_utils');
 
 const PARTICIPATION_PAGE_SIZE = 5;
 
-// ---------- Активные участия (с пагинацией) ----------
 async function renderParticipationsPage(ctx, page = 0) {
   const all = await Auction.find({ 'bids.userId': ctx.from.id, status: 'active' }).sort({ endDate: 1 });
   if (!all.length) {
-    const msg = await ctx.reply('Вы пока не участвуете ни в одном аукционе.', Markup.inlineKeyboard([[Markup.button.callback('❌ Закрыть', 'close_my_auctions')]]));
+    const text = 'Вы пока не участвуете ни в одном аукционе.';
+    if (ctx.callbackQuery) {
+      try { await ctx.editMessageText(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard([[Markup.button.callback('❌ Закрыть', 'close_my_auctions')]]) }); return; }
+      catch (e) { if (e.message?.includes('message is not modified')) return; }
+    }
+    const msg = await ctx.reply(text, Markup.inlineKeyboard([[Markup.button.callback('❌ Закрыть', 'close_my_auctions')]]));
     lastBotMsgId.set(ctx.from.id, msg.message_id);
     return;
   }
@@ -24,12 +28,11 @@ async function renderParticipationsPage(ctx, page = 0) {
   const slice = all.slice(safePage * PARTICIPATION_PAGE_SIZE, safePage * PARTICIPATION_PAGE_SIZE + PARTICIPATION_PAGE_SIZE);
 
   const map = {};
-  let message = `🎯 *Ваши активные участия* (стр. ${safePage + 1}/${maxPage + 1})\n\n`;
+  let message = `🎯 <b>Ваши активные участия</b> (стр. ${safePage + 1}/${maxPage + 1})\n\n`;
 
   slice.forEach((a, i) => {
     const globalIdx = safePage * PARTICIPATION_PAGE_SIZE + i + 1;
     map[globalIdx] = a._id.toString();
-
     const myBid = a.bids.filter(b => b.userId === ctx.from.id).sort((x,y)=>y.amount-x.amount)[0];
     const isLead = a.currentLeader?.userId === ctx.from.id;
     message += `${globalIdx}. ${isLead ? '👑' : '💰'} ${a.data.name || a.data.species || 'Аукцион'}\n` +
@@ -41,7 +44,6 @@ async function renderParticipationsPage(ctx, page = 0) {
   ctx.session.participationPage = safePage;
 
   const buttons = [];
-  // Кнопки с номерами (глобальные индексы)
   const row = [];
   slice.forEach((a, i) => {
     const globalIdx = safePage * PARTICIPATION_PAGE_SIZE + i + 1;
@@ -50,40 +52,35 @@ async function renderParticipationsPage(ctx, page = 0) {
   });
   if (row.length) buttons.push(row);
 
-  // Навигация
   const nav = [];
   if (safePage > 0) nav.push(Markup.button.callback('◀️ Назад', `participation_page_${safePage - 1}`));
   if (safePage < maxPage) nav.push(Markup.button.callback('Вперёд ▶️', `participation_page_${safePage + 1}`));
   if (nav.length) buttons.push(nav);
 
+  buttons.push([Markup.button.callback('🔄 Обновить', `participation_refresh_${safePage}`)]);
   buttons.push([Markup.button.callback('❌ Закрыть', 'close_my_auctions')]);
 
-  // Редактируем или шлём новое
+  const kb = Markup.inlineKeyboard(buttons);
+
   if (ctx.callbackQuery) {
-    try {
-      await ctx.editMessageText(message, {
-        parse_mode: 'Markdown',
-        disable_web_page_preview: true,
-        ...Markup.inlineKeyboard(buttons)
-      });
-      return;
-    } catch (e) {}
+    try { await ctx.editMessageText(message, { parse_mode: 'HTML', disable_web_page_preview: true, ...kb }); return; }
+    catch (e) { if (e.message?.includes('message is not modified')) return; }
   }
-  const msg = await ctx.reply(message, {
-    parse_mode: 'Markdown',
-    disable_web_page_preview: true,
-    ...Markup.inlineKeyboard(buttons)
-  });
+  const msg = await ctx.reply(message, { parse_mode: 'HTML', disable_web_page_preview: true, ...kb });
   lastBotMsgId.set(ctx.from.id, msg.message_id);
 }
 
 bot.hears('🎯 Активные участия', async (ctx) => {
-  try {
-    await renderParticipationsPage(ctx, 0);
-  } catch (e) { await replyWithKeyboard(ctx, 'Ошибка.'); }
+  try { await renderParticipationsPage(ctx, 0); } catch (e) { await replyWithKeyboard(ctx, 'Ошибка.'); }
 });
 
 bot.action(/^participation_page_(\d+)$/, async (ctx) => {
+  await ctx.answerCbQuery();
+  const page = parseInt(ctx.match[1], 10) || 0;
+  await renderParticipationsPage(ctx, page);
+});
+
+bot.action(/^participation_refresh_(\d+)$/, async (ctx) => {
   await ctx.answerCbQuery();
   const page = parseInt(ctx.match[1], 10) || 0;
   await renderParticipationsPage(ctx, page);
@@ -121,7 +118,6 @@ bot.action(/^watch_from_participation_(.+)$/, async (ctx) => {
   await require('../handlers/bids').handleWatch(ctx, ctx.match[1]);
 });
 
-// ---------- Мои аукционы ----------
 bot.hears('📋 Мои аукционы', async (ctx) => {
   try {
     const auctions = await Auction.find({ userId: ctx.from.id, status: 'active' }).sort({ createdAt: -1 });
@@ -189,8 +185,8 @@ bot.action(/^cancel_my_auction_(.+)$/, async (ctx) => {
   if (a.bids?.length > 0) {
     const uniqueBidders = [...new Set(a.bids.map(b => b.userId))];
     const names = await Promise.all(uniqueBidders.map(async uid => `@${(await User.findOne({ telegramId: uid }))?.username || uid}`));
-    const banDate = moment(Date.now() + 7 * 24 * 60 * 60 * 1000).format('DD.MM.YYYY в HH:mm');
-    text = `⚠️ *ВНИМАНИЕ!*\n\nВы собираетесь отменить аукцион:\n📊 Ставок: *${a.bids.length}*\n👥 Участников: *${uniqueBidders.length}*\n👤 Участники: ${names.join(', ')}\n\n*ШТРАФ:*\n🚫 Запрет на создание аукционов\n🚫 Запрет на участие\n⏰ Срок: 7 дней (до ${banDate})\n\nВы уверены?`;
+    const banDate = moment(Date.now() + 3 * 24 * 60 * 60 * 1000).format('DD.MM.YYYY в HH:mm');
+    text = `⚠️ *ВНИМАНИЕ!*\n\nВы собираетесь отменить аукцион:\n📊 Ставок: *${a.bids.length}*\n👥 Участников: *${uniqueBidders.length}*\n👤 Участники: ${names.join(', ')}\n\n*ШТРАФ:*\n🚫 Бан на 3 дня (до ${banDate})\n⚠️ Варн на 3 недели\n➖ −15 баллов\n\nВы уверены?`;
   }
   const msg = await ctx.reply(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback(a.bids?.length > 0 ? '✅ Да, отменить (штраф)' : '✅ Да, отменить', `confirm_cancel_auction_${a._id}`)], [Markup.button.callback('❌ Нет', `my_auction_${ctx.session.myAuctionIndex || 1}`)]]) });
   lastBotMsgId.set(ctx.from.id, msg.message_id);
@@ -204,10 +200,20 @@ bot.action(/^confirm_cancel_auction_(.+)$/, async (ctx) => {
   const hadBids = a.bids?.length > 0;
 
   if (hadBids) {
+    const warningsService = require('../../services/warnings.service');
+    const pointsService = require('../../services/points.service');
+
     await User.updateOne(
       { telegramId: a.userId },
-      { isAuctionBanned: true, auctionBanReason: 'Отмена со ставками', auctionBanUntil: new Date(Date.now() + 7*24*60*60*1000) }
+      {
+        isAuctionBanned: true,
+        auctionBanReason: 'Отмена аукциона со ставками',
+        auctionBanUntil: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
+      }
     );
+
+    try { await warningsService.addWarning(a.userId, ctx.from.id, 'Отмена аукциона со ставками'); } catch (e) {}
+    try { await pointsService.removePoints(a.userId, 15, 'Отмена аукциона со ставками'); } catch (e) {}
 
     try {
       await ModerationLog.create({

@@ -13,16 +13,18 @@ const ACTIVE_PAGE_SIZE = 5;
 
 function escapeHtml(text) {
   if (text === undefined || text === null) return '';
-  return String(text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 async function renderActiveAuctionsPage(ctx, page = 0) {
   const total = await Auction.countDocuments({ status: 'active' });
   if (!total) {
-    return replyWithKeyboard(ctx, 'Нет активных.', keyboards.adminPanelKeyboard());
+    const text = 'Нет активных.';
+    if (ctx.callbackQuery) {
+      try { await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboards.adminPanelKeyboard() }); return; }
+      catch (e) { if (e.message?.includes('message is not modified')) return; }
+    }
+    return replyWithKeyboard(ctx, text, keyboards.adminPanelKeyboard());
   }
 
   const maxPage = Math.max(0, Math.ceil(total / ACTIVE_PAGE_SIZE) - 1);
@@ -37,19 +39,13 @@ async function renderActiveAuctionsPage(ctx, page = 0) {
 
   for (const a of active) {
     const seller = await User.findOne({ telegramId: a.userId });
-    const sellerInfo = seller?.username
-      ? `@${escapeHtml(seller.username)}`
-      : `ID ${a.userId}`;
-
+    const sellerInfo = seller?.username ? `@${escapeHtml(seller.username)}` : `ID ${a.userId}`;
     const link = a.channelPostUrl || '';
     const lot = escapeHtml(a.data?.name || a.data?.species || 'Аукцион');
     const currency = escapeHtml(a.data?.currency || '');
     const bid = escapeHtml(a.currentBidDisplay || a.currentBid || a.data?.startPrice || '0');
-
     const leader = a.currentLeader
-      ? (a.currentLeader.username
-          ? `@${escapeHtml(a.currentLeader.username)}`
-          : `ID ${a.currentLeader.userId}`)
+      ? (a.currentLeader.username ? `@${escapeHtml(a.currentLeader.username)}` : `ID ${a.currentLeader.userId}`)
       : 'нет ставок';
 
     msg += `📦 <b>${lot}</b>\n`;
@@ -67,29 +63,17 @@ async function renderActiveAuctionsPage(ctx, page = 0) {
   if (safePage < maxPage) nav.push(Markup.button.callback('Вперёд ▶️', `admin_active_page_${safePage + 1}`));
   if (nav.length) buttons.push(nav);
 
-  buttons.push([Markup.button.callback('🔄 Обновить', `admin_active_page_${safePage}`)]);
+  buttons.push([Markup.button.callback('🔄 Обновить', `admin_active_refresh_${safePage}`)]);
   buttons.push([Markup.button.callback('👑 В админ-панель', 'admin_panel_back')]);
 
   const kb = Markup.inlineKeyboard(buttons);
 
   if (ctx.callbackQuery) {
-    try {
-      await ctx.editMessageText(msg, {
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-        ...kb
-      });
-      return;
-    } catch (e) {
-      // fallthrough — отправим новое
-    }
+    try { await ctx.editMessageText(msg, { parse_mode: 'HTML', disable_web_page_preview: true, ...kb }); return; }
+    catch (e) { if (e.message?.includes('message is not modified')) return; }
   }
 
-  const m = await ctx.reply(msg, {
-    parse_mode: 'HTML',
-    disable_web_page_preview: true,
-    ...kb
-  });
+  const m = await ctx.reply(msg, { parse_mode: 'HTML', disable_web_page_preview: true, ...kb });
   lastBotMsgId.set(ctx.from.id, m.message_id);
 }
 
@@ -152,19 +136,24 @@ bot.hears('📝 Ожидают проверки', async (ctx) => {
       [Markup.button.callback('✏️ На доработку', `admin_revision_${d._id}`)]
     ]);
 
-    try {
-      await ctx.telegram.sendMessage(ctx.chat.id, text, kb);
-    } catch (e) {}
+    try { await ctx.telegram.sendMessage(ctx.chat.id, text, kb); } catch (e) {}
   }
 });
 
-// ============ АКТИВНЫЕ АУКЦИОНЫ (С ПАГИНАЦИЕЙ) ============
+// ============ АКТИВНЫЕ АУКЦИОНЫ ============
 bot.hears('🟢 Активные аукционы', async (ctx) => {
   if (!isAdmin(ctx)) return;
   await renderActiveAuctionsPage(ctx, 0);
 });
 
 bot.action(/^admin_active_page_(\d+)$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔ Отказано');
+  await ctx.answerCbQuery();
+  const page = parseInt(ctx.match[1], 10) || 0;
+  await renderActiveAuctionsPage(ctx, page);
+});
+
+bot.action(/^admin_active_refresh_(\d+)$/, async (ctx) => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔ Отказано');
   await ctx.answerCbQuery();
   const page = parseInt(ctx.match[1], 10) || 0;
@@ -182,9 +171,7 @@ bot.hears('🚫 Заблокированные', async (ctx) => {
   banned.forEach((u, i) => {
     const until = u.auctionBanUntil ? moment(u.auctionBanUntil).format('DD.MM.YYYY HH:mm') : 'навсегда';
     msg += `${i + 1}. @${u.username || 'нет'} | ${u.telegramId}\n   Причина: ${u.auctionBanReason || 'не указана'}\n   До: ${until}\n\n`;
-    if (i < 15) {
-      buttons.push([Markup.button.callback(`♻️ Разблокировать #${i + 1}`, `unban_${u.telegramId}`)]);
-    }
+    if (i < 15) buttons.push([Markup.button.callback(`♻️ Разблокировать #${i + 1}`, `unban_${u.telegramId}`)]);
   });
   if (banned.length > 15) msg += `… и ещё ${banned.length - 15}\n`;
 
@@ -192,7 +179,6 @@ bot.hears('🚫 Заблокированные', async (ctx) => {
   lastBotMsgId.set(ctx.from.id, m.message_id);
 });
 
-// ============ РАЗБЛОКИРОВАТЬ ============
 bot.action(/^unban_(\d+)$/, async (ctx) => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔ Отказано');
   const uid = parseInt(ctx.match[1]);
@@ -202,13 +188,7 @@ bot.action(/^unban_(\d+)$/, async (ctx) => {
     if (!u || !u.isAuctionBanned) return ctx.answerCbQuery('Не заблокирован');
 
     await User.updateOne({ telegramId: uid }, { isAuctionBanned: false, auctionBanReason: null, auctionBanUntil: null });
-
-    await ModerationLog.create({
-      adminId: ctx.from.id,
-      targetUserId: uid,
-      action: 'unban'
-    });
-
+    await ModerationLog.create({ adminId: ctx.from.id, targetUserId: uid, action: 'unban' });
     try { await ctx.telegram.sendMessage(uid, '✅ Ограничения сняты.'); } catch (e) {}
 
     try {
@@ -221,7 +201,6 @@ bot.action(/^unban_(\d+)$/, async (ctx) => {
       try { await ctx.answerCbQuery('Разблокирован'); } catch (e2) {}
       return;
     }
-
     await ctx.answerCbQuery('Разблокирован');
   } catch (error) {
     console.error('Unban error:', error);
@@ -250,6 +229,104 @@ bot.hears('📋 Логи модерации', async (ctx) => {
     msg += `📅 ${moment(l.createdAt).format('DD.MM.YYYY HH:mm')}\n\n`;
   }
   await replyWithKeyboard(ctx, msg, { parse_mode: 'Markdown', ...keyboards.adminPanelKeyboard() });
+});
+
+// ============ АДМИН-ИНСТРУМЕНТЫ: ВАРН / БАЛЛЫ ============
+bot.hears('⚠️ Варн', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  ctx.session.adminWarnMode = true;
+  await ctx.reply('⚠️ <b>Выдача варна</b>\n\nВведите: <code>ID причина</code>', { parse_mode: 'HTML', reply_markup: { force_reply: true } });
+});
+
+bot.hears('➕ Баллы', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  ctx.session.adminPointsMode = 'add';
+  await ctx.reply('➕ <b>Начисление баллов</b>\n\nВведите: <code>ID сумма [причина]</code>', { parse_mode: 'HTML', reply_markup: { force_reply: true } });
+});
+
+bot.hears('➖ Баллы', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  ctx.session.adminPointsMode = 'remove';
+  await ctx.reply('➖ <b>Снятие баллов</b>\n\nВведите: <code>ID сумма [причина]</code>', { parse_mode: 'HTML', reply_markup: { force_reply: true } });
+});
+
+bot.on('text', async (ctx, next) => {
+  const isPoints = !!ctx.session?.adminPointsMode;
+  const isWarn = !!ctx.session?.adminWarnMode;
+  if (!isPoints && !isWarn) return next();
+
+  const text = ctx.message?.text?.trim();
+  if (!text || text.startsWith('/')) return next();
+
+  if (!isAdmin(ctx)) {
+    delete ctx.session.adminPointsMode;
+    delete ctx.session.adminWarnMode;
+    return next();
+  }
+
+  try {
+    if (isPoints) {
+      const mode = ctx.session.adminPointsMode;
+      delete ctx.session.adminPointsMode;
+      const parts = text.split(/\s+/);
+      const uid = parseInt(parts[0], 10);
+      const amount = parseInt(parts[1], 10);
+      const reason = parts.slice(2).join(' ') || null;
+      if (!uid || !amount) return ctx.reply('❌ Формат: ID сумма [причина]');
+
+      const pointsService = require('../../services/points.service');
+      if (mode === 'add') await pointsService.addPoints(uid, amount, reason);
+      else await pointsService.removePoints(uid, amount, reason);
+
+      await ModerationLog.create({
+        adminId: ctx.from.id,
+        targetUserId: uid,
+        action: mode === 'add' ? 'edit' : 'edit',
+        reason: (mode === 'add' ? '+' : '−') + Math.abs(amount) + ' баллов' + (reason ? `: ${reason}` : '')
+      }).catch(() => {});
+
+      try {
+        const sign = mode === 'add' ? '+' : '−';
+        await ctx.telegram.sendMessage(uid, `⭐ Ваши баллы изменены: ${sign}${Math.abs(amount)}${reason ? `\nПричина: ${reason}` : ''}`);
+      } catch (e) {}
+
+      await ctx.reply(`✅ Готово. Пользователь ${uid}, ${mode === 'add' ? '+' : '−'}${Math.abs(amount)} баллов.`);
+      return;
+    }
+
+    if (isWarn) {
+      delete ctx.session.adminWarnMode;
+      const parts = text.split(/\s+/);
+      const uid = parseInt(parts[0], 10);
+      const reason = parts.slice(1).join(' ') || '';
+      if (!uid) return ctx.reply('❌ Формат: ID причина');
+
+      const warningsService = require('../../services/warnings.service');
+      const pointsService = require('../../services/points.service');
+      const r = await warningsService.addWarning(uid, ctx.from.id, reason);
+      try { await pointsService.removePoints(uid, 15, 'Варн: ' + (reason || 'без причины')); } catch (e) {}
+
+      await ModerationLog.create({
+        adminId: ctx.from.id,
+        targetUserId: uid,
+        action: 'ban',
+        reason: 'Варн: ' + (reason || 'без причины')
+      }).catch(() => {});
+
+      await ctx.reply(`✅ Варн выдан пользователю ${uid}. Активных варнов: ${r.activeCount}${r.autoBanned ? '\n🚫 Сработал автобан на месяц (5 варнов)' : ''}`);
+
+      try {
+        await ctx.telegram.sendMessage(
+          uid,
+          `⚠️ Вам выдан варн.\nПричина: ${reason || 'не указана'}\nСрок: 3 недели.\nСнято 15 баллов.`
+        );
+      } catch (e) {}
+
+      return;
+    }
+  } catch (e) {
+    await ctx.reply('❌ ' + e.message);
+  }
 });
 
 module.exports = {};

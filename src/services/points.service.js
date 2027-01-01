@@ -1,56 +1,76 @@
 const User = require('../db/models/User');
 
+const POINTS = {
+  SALE: 10,
+  PURCHASE: 5,
+  NO_BIDS: -5,
+  WARNING: -15
+};
+
 class PointsService {
-  // Начисление баллов за продажу
+  async addPoints(userId, amount, reason = null) {
+    const delta = Number(amount) || 0;
+    await User.updateOne(
+      { telegramId: userId },
+      { $inc: { points: delta }, $set: { updatedAt: new Date() } }
+    );
+    return delta;
+  }
+
+  async removePoints(userId, amount, reason = null) {
+    const delta = -Math.abs(Number(amount) || 0);
+    await User.updateOne(
+      { telegramId: userId },
+      { $inc: { points: delta, penalties: 1 }, $set: { updatedAt: new Date(), lastPenaltyAt: new Date() } }
+    );
+    return delta;
+  }
+
   async awardForSale(userId, amount) {
-    const points = Math.floor(amount * 0.01); // 1% от суммы продажи
+    const points = POINTS.SALE;
     await User.updateOne(
       { telegramId: userId },
-      { 
-        $inc: { points: points, totalSales: 1 },
-        $set: { updatedAt: new Date() }
-      }
+      { $inc: { points, successfulSales: 1, totalSales: 1 }, $set: { updatedAt: new Date() } }
     );
     return points;
   }
 
-  // Начисление баллов за покупку
+  async penalizeFailedSale(userId) {
+    await User.updateOne(
+      { telegramId: userId },
+      { $inc: { points: POINTS.NO_BIDS, failedSales: 1 }, $set: { updatedAt: new Date() } }
+    );
+    return POINTS.NO_BIDS;
+  }
+
   async awardForPurchase(userId, amount) {
-    const points = Math.floor(amount * 0.005); // 0.5% от суммы покупки
+    const points = POINTS.PURCHASE;
     await User.updateOne(
       { telegramId: userId },
-      { 
-        $inc: { points: points, totalPurchases: 1 },
-        $set: { updatedAt: new Date() }
-      }
+      { $inc: { points, successfulPurchases: 1, totalPurchases: 1 }, $set: { updatedAt: new Date() } }
     );
     return points;
   }
 
-  // Штраф за нарушение
   async addPenalty(userId, reason) {
     await User.updateOne(
       { telegramId: userId },
-      { 
-        $inc: { penalties: 1, points: -50 },
-        $set: { lastPenaltyAt: new Date(), auctionBanReason: reason }
-      }
+      { $inc: { penalties: 1, points: POINTS.WARNING }, $set: { lastPenaltyAt: new Date(), auctionBanReason: reason } }
     );
   }
 
-  // Получить баланс
   async getBalance(userId) {
     const user = await User.findOne({ telegramId: userId });
     return user?.points || 0;
   }
 
-  // Топ продавцов
   async getTopSellers(limit = 10) {
     return User.find()
-      .sort({ totalSales: -1 })
+      .sort({ successfulSales: -1, totalSales: -1 })
       .limit(limit)
-      .select('username telegramId points totalSales');
+      .select('username telegramId points totalSales successfulSales');
   }
 }
 
-module.exports = new PointsService(); 
+module.exports = new PointsService();
+module.exports.POINTS = POINTS;

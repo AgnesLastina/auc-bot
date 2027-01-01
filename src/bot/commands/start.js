@@ -12,17 +12,14 @@ const { replyWithKeyboard, getAdminPanelText, isAdmin } = require('./_utils');
 bot.use(async (ctx, next) => {
   const txt = ctx.message?.text;
   if (txt && ctx.from?.id) {
-    const cmds = ['🛒 Создать аукцион', '📋 Мои аукционы', '🎯 Активные участия', '👤 Профиль', '🔔 Настройки уведомлений', '🆘 Поддержка / Спор', '👑 Админ-панель', '👤 Обычное меню', '📝 Ожидают проверки', '🟢 Активные аукционы', '🚫 Заблокированные', '📋 Логи модерации', '⚙️ Настройки бота', '🏆 Рейтинг', '💰 Баланс', '/start', '/status'];
+    const cmds = ['🛒 Создать аукцион', '📋 Мои аукционы', '🎯 Активные участия', '👤 Профиль', '🔔 Настройки уведомлений', '🆘 Поддержка / Спор', '👑 Админ-панель', '👤 Обычное меню', '📝 Ожидают проверки', '🟢 Активные аукционы', '🚫 Заблокированные', '📋 Логи модерации', '⚙️ Настройки бота', '🏆 Рейтинг', '💰 Баланс', '🐎 КК кони', '/start', '/status'];
     if (cmds.includes(txt)) setTimeout(async () => { try { await ctx.deleteMessage(); } catch (e) {} }, 500);
   }
   return next();
 });
 
 async function handleShowParams(ctx, auctionId) {
-  if (!mongoose.isValidObjectId(auctionId)) {
-    await ctx.reply('❌ Аукцион не найден');
-    return;
-  }
+  if (!mongoose.isValidObjectId(auctionId)) { await ctx.reply('❌ Аукцион не найден'); return; }
 
   try {
     let auction = await Auction.findById(auctionId);
@@ -52,18 +49,11 @@ async function handleShowParams(ctx, auctionId) {
       { parse_mode: 'HTML' }
     );
 
-    const paramsPhotos = (auction.data?.paramPhotos && auction.data.paramPhotos.length > 0)
-      ? auction.data.paramPhotos
-      : allPhotos.slice(1);
+    const paramsPhotos = (auction.data?.paramPhotos && auction.data.paramPhotos.length > 0) ? auction.data.paramPhotos : allPhotos.slice(1);
 
-    if (paramsPhotos.length === 1) {
-      await ctx.replyWithPhoto(paramsPhotos[0]);
-    } else if (paramsPhotos.length > 1) {
-      const mediaGroup = paramsPhotos.map((photo, index) => ({
-        type: 'photo',
-        media: photo,
-        caption: index === 0 ? `📸 Фото параметров лошади (${paramsPhotos.length} шт.)` : ''
-      }));
+    if (paramsPhotos.length === 1) await ctx.replyWithPhoto(paramsPhotos[0]);
+    else if (paramsPhotos.length > 1) {
+      const mediaGroup = paramsPhotos.map((photo, index) => ({ type: 'photo', media: photo, caption: index === 0 ? `📸 Фото параметров лошади (${paramsPhotos.length} шт.)` : '' }));
       await ctx.replyWithMediaGroup(mediaGroup);
     }
 
@@ -73,7 +63,6 @@ async function handleShowParams(ctx, auctionId) {
       });
     }
 
-    // ✅ Возвращаем клавиатуру
     await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
   } catch (error) {
     console.error('Horse params error:', error);

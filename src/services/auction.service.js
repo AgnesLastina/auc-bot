@@ -78,7 +78,6 @@ class AuctionService {
     const draft = await AuctionDraft.findById(draftId);
     if (!draft) throw new Error('Draft not found');
 
-    // ✅ Проверка даты окончания
     const endDate = draft.data?.endDate ? new Date(draft.data.endDate) : null;
     if (!endDate || endDate.getTime() <= Date.now()) {
       throw new Error('Дата окончания аукциона в прошлом. Обновите дату окончания перед публикацией.');
@@ -100,7 +99,6 @@ class AuctionService {
       await this.publishAuctionToChannel(auction);
     } catch (error) {
       console.error('Failed to publish auction to channel:', error);
-      // ✅ Откат: аукцион скрыт, черновик не одобрен
       auction.status = 'hidden';
       await auction.save();
       draft.status = 'needs_revision';
@@ -112,6 +110,17 @@ class AuctionService {
     draft.status = 'approved';
     await draft.save();
 
+    // ✅ Закреп
+    try {
+      if (draft.data?.pinRequested && (draft.data?.pinDays || 0) > 0) {
+        const pinService = require('./pin.service');
+        await pinService.requestPin(auction, draft.data.pinDays);
+        await pinService.processQueue(this.bot);
+      }
+    } catch (e) {
+      console.error('pin request error (approveAuction):', e.message);
+    }
+
     return auction;
   }
 
@@ -121,9 +130,7 @@ class AuctionService {
     }
 
     const seller = await User.findOne({ telegramId: auction.userId });
-    const sellerInfo = seller
-      ? { username: seller.username, telegramId: seller.telegramId }
-      : null;
+    const sellerInfo = seller ? { username: seller.username, telegramId: seller.telegramId } : null;
     const displayBid = auction.data.startPrice || '0';
 
     let template;
@@ -143,18 +150,11 @@ class AuctionService {
     ];
 
     if (auction.data.autoBuyout === 'да' && auction.data.autoBuyoutPrice) {
-      buttons.push([
-        Markup.button.url(
-          `⚡ Выкупить (${auction.data.autoBuyoutPrice})`,
-          `https://t.me/${botUsername}?start=buyout_${auction._id}`
-        )
-      ]);
+      buttons.push([Markup.button.url(`⚡ Выкупить (${auction.data.autoBuyoutPrice})`, `https://t.me/${botUsername}?start=buyout_${auction._id}`)]);
     }
 
     if (auction.category === 'horse' && auction.data.paramPhotos && auction.data.paramPhotos.length > 0) {
-      buttons.push([
-        Markup.button.url('📋 Параметры', `https://t.me/${botUsername}?start=params_${auction._id}`)
-      ]);
+      buttons.push([Markup.button.url('📋 Параметры', `https://t.me/${botUsername}?start=params_${auction._id}`)]);
     }
 
     const keyboard = Markup.inlineKeyboard(buttons);
@@ -165,36 +165,25 @@ class AuctionService {
       channelMessage = await this.bot.telegram.sendPhoto(
         config.CHANNEL_ID,
         auction.data.mainPhoto,
-        {
-          caption: template,
-          parse_mode: 'HTML',
-          reply_markup: keyboard.reply_markup
-        }
+        { caption: template, parse_mode: 'HTML', reply_markup: keyboard.reply_markup }
       );
     } else {
       channelMessage = await this.bot.telegram.sendMessage(
         config.CHANNEL_ID,
         template,
-        {
-          parse_mode: 'HTML',
-          reply_markup: keyboard.reply_markup
-        }
+        { parse_mode: 'HTML', reply_markup: keyboard.reply_markup }
       );
     }
 
     auction.channelMessageId = channelMessage.message_id;
-
     const chatId = config.CHANNEL_ID.toString().replace('-100', '');
     auction.channelPostUrl = `https://t.me/c/${chatId}/${channelMessage.message_id}`;
-
     await auction.save();
 
     console.log(`Auction ${auction._id} published to channel, message ID: ${channelMessage.message_id}`);
-
     return channelMessage;
   }
 
-  // ✅ Защита: не удаляем уже одобренные/отклонённые черновики
   async rejectAuction(draftId) {
     const draft = await AuctionDraft.findById(draftId);
     if (!draft) throw new Error('Draft not found');
@@ -246,15 +235,12 @@ class AuctionService {
     auction.currentBidDisplay = originalText;
     auction.currentLeader = { userId, username };
     auction.bids.push({ userId, username, amount, originalText });
-
     await auction.save();
 
     try {
       const schedulerService = require('./scheduler.service');
       await schedulerService.updateChannelPost(auction);
-    } catch (e) {
-      console.error('Failed to update channel post after bid:', e.message);
-    }
+    } catch (e) { console.error('Failed to update channel post after bid:', e.message); }
 
     return auction;
   }
@@ -267,14 +253,12 @@ class AuctionService {
     if (auction.userId === userId) throw new Error('Продавец не может выкупить свой аукцион');
     if (auction.data.autoBuyout !== 'да') throw new Error('Автовыкуп недоступен');
 
-    // ✅ Проверка бана
     const user = await User.findOne({ telegramId: userId });
     if (user?.isAuctionBanned) throw new Error('Вы заблокированы в аукционах');
 
     const buyoutPriceDisplay = auction.data.autoBuyoutPrice;
     const buyoutPrice = parsePrice(buyoutPriceDisplay);
 
-    // ✅ Выкуп должен быть больше текущей ставки
     if (auction.currentBid && buyoutPrice <= auction.currentBid) {
       throw new Error('Сумма автовыкупа должна быть больше текущей ставки');
     }
@@ -284,15 +268,12 @@ class AuctionService {
     auction.currentBid = buyoutPrice;
     auction.currentBidDisplay = buyoutPriceDisplay;
     auction.currentLeader = { userId, username };
-
     await auction.save();
 
     try {
       const schedulerService = require('./scheduler.service');
       await schedulerService.updateChannelPost(auction);
-    } catch (e) {
-      console.error('Failed to update channel post after buyout:', e.message);
-    }
+    } catch (e) { console.error('Failed to update channel post after buyout:', e.message); }
 
     return auction;
   }
@@ -303,43 +284,29 @@ class AuctionService {
 
     auction.status = 'ended';
     auction.endedBy = endedBy;
-
     await auction.save();
-
     return auction;
   }
 
   async getUserAuctions(userId, status = null) {
     const query = { userId };
     if (status) query.status = status;
-
     return Auction.find(query).sort({ createdAt: -1 });
   }
 
   async getUserParticipations(userId) {
-    return Auction.find({
-      'bids.userId': userId,
-      status: 'active'
-    }).sort({ endDate: 1 });
+    return Auction.find({ 'bids.userId': userId, status: 'active' }).sort({ endDate: 1 });
   }
 
   async getActiveAuctions() {
-    return Auction.find({
-      status: 'active',
-      endDate: { $gt: new Date() }
-    });
+    return Auction.find({ status: 'active', endDate: { $gt: new Date() } });
   }
 
   async checkEndedAuctions() {
-    const endedAuctions = await Auction.find({
-      status: 'active',
-      endDate: { $lte: new Date() }
-    });
-
+    const endedAuctions = await Auction.find({ status: 'active', endDate: { $lte: new Date() } });
     for (const auction of endedAuctions) {
       await this.endAuction(auction._id, 'auto');
     }
-
     return endedAuctions;
   }
 }

@@ -9,10 +9,7 @@ const config = require('../../config');
 
 bot.command('start', async (ctx, next) => {
   const startPayload = ctx.startPayload;
-
-  if (!startPayload || !startPayload.startsWith('params_')) {
-    return next();
-  }
+  if (!startPayload || !startPayload.startsWith('params_')) return next();
 
   const auctionId = startPayload.replace('params_', '');
 
@@ -55,35 +52,20 @@ bot.command('start', async (ctx, next) => {
       { parse_mode: 'HTML' }
     );
 
-    const paramsPhotos = (auction.data?.paramPhotos && auction.data.paramPhotos.length > 0)
-      ? auction.data.paramPhotos
-      : allPhotos.slice(1);
+    const paramsPhotos = (auction.data?.paramPhotos && auction.data.paramPhotos.length > 0) ? auction.data.paramPhotos : allPhotos.slice(1);
 
-    if (paramsPhotos.length === 1) {
-      await ctx.replyWithPhoto(paramsPhotos[0]);
-    } else if (paramsPhotos.length > 1) {
-      const mediaGroup = paramsPhotos.map((photo, index) => ({
-        type: 'photo',
-        media: photo,
-        caption: index === 0 ? `📸 Фото параметров лошади (${paramsPhotos.length} шт.)` : ''
-      }));
+    if (paramsPhotos.length === 1) await ctx.replyWithPhoto(paramsPhotos[0]);
+    else if (paramsPhotos.length > 1) {
+      const mediaGroup = paramsPhotos.map((photo, index) => ({ type: 'photo', media: photo, caption: index === 0 ? `📸 Фото параметров лошади (${paramsPhotos.length} шт.)` : '' }));
       await ctx.replyWithMediaGroup(mediaGroup);
     }
 
     if (auction.channelPostUrl) {
-      await ctx.reply(
-        '🔗 Нажмите кнопку ниже, чтобы перейти к аукциону:',
-        {
-          reply_markup: {
-            inline_keyboard: [[
-              { text: '🔗 Перейти к аукциону', url: auction.channelPostUrl }
-            ]]
-          }
-        }
-      );
+      await ctx.reply('🔗 Нажмите кнопку ниже, чтобы перейти к аукциону:', {
+        reply_markup: { inline_keyboard: [[{ text: '🔗 Перейти к аукциону', url: auction.channelPostUrl }]] }
+      });
     }
 
-    // ✅ Возвращаем клавиатуру
     await ctx.reply('📋 Главное меню', keyboards.mainMenuKeyboard(config.ADMIN_IDS.includes(ctx.from.id)));
   } catch (error) {
     console.error('Horse params error:', error);

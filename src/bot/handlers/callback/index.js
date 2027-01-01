@@ -12,6 +12,7 @@ require('./accessory-edit');
 require('./common-fields');
 require('./template-save');
 require('./publish');
+require('./pin'); // ✅ закреп
 
 module.exports = {
   ...require('./template'),

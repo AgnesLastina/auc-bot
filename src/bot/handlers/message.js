@@ -109,8 +109,9 @@ module.exports = (bot) => {
 
     if (ctx.message?.text && type === 'text') {
       try { await ctx.deleteMessage(); } catch (e) {}
+
       if (validator === 'mutationSlots') {
-        if (!validators.validateMutationSlots(ctx.message.text)) { const msg = await ctx.reply('❌ Введите корректное значение: "1/3", "2/3", "3/3"!'); stateManager.addTempMessage(ctx, msg.message_id); return; }
+        if (!validators.validateMutationSlots(ctx.message.text)) { const msg = await ctx.reply('❌ Введите корректное значение: "1/4", "2/4", "3/4", "4/4"!'); stateManager.addTempMessage(ctx, msg.message_id); return; }
         await updateDraftField(ctx, state.draftId, { mutationSlots: ctx.message.text });
       } else if (validator === 'price') {
         if (!validators.validatePrice(ctx.message.text)) { const msg = await ctx.reply('❌ Введите корректную цену!'); stateManager.addTempMessage(ctx, msg.message_id); return; }
@@ -127,6 +128,15 @@ module.exports = (bot) => {
         const [day, month, year] = datePart.split('.');
         const [hour, minute] = timePart.split(':');
         const endDate = moment(`${year}-${month}-${day} ${hour}:${minute}`, 'YYYY-MM-DD HH:mm').utcOffset(3, true).toDate();
+
+        // ✅ Максимум 7 дней
+        const maxEnd = moment().utcOffset(3).add(7, 'days').toDate();
+        if (endDate.getTime() > maxEnd.getTime()) {
+          const msg = await ctx.reply('❌ Аукцион не может длиться дольше 7 дней!');
+          stateManager.addTempMessage(ctx, msg.message_id);
+          return;
+        }
+
         await updateDraftField(ctx, state.draftId, { endDate, endDateFormatted: ctx.message.text });
       } else {
         await updateDraftField(ctx, state.draftId, { [field]: ctx.message.text });

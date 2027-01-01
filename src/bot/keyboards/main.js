@@ -23,12 +23,15 @@ const genderKeyboard = () => {
   ]);
 };
 
+// ✅ Добавлены Гривны и Тенге
 const currencyKeyboard = () => {
   return Markup.inlineKeyboard([
     [Markup.button.callback('💰 Рубли', 'currency_rub')],
     [Markup.button.callback('🥈 Серебро [HL]', 'currency_hl')],
     [Markup.button.callback('🍄 Грибы [CoS]', 'currency_cos')],
     [Markup.button.callback('🪙 Коины [DA]', 'currency_da')],
+    [Markup.button.callback('💴 Гривны', 'currency_uah')],
+    [Markup.button.callback('💵 Тенге', 'currency_kzt')],
     [Markup.button.callback('◀️ Назад', 'currency_back')]
   ]);
 };
@@ -57,6 +60,7 @@ const adminPanelKeyboard = () => {
   return Markup.keyboard([
     ['📝 Ожидают проверки', '🟢 Активные аукционы'],
     ['🚫 Заблокированные', '📋 Логи модерации'],
+    ['⚠️ Варн', '➕ Баллы', '➖ Баллы'],
     ['⚙️ Настройки бота'],
     ['👤 Обычное меню']
   ]).resize();

@@ -19,9 +19,7 @@ function normalizePhotos(d) {
   if (!Array.isArray(data.paramPhotos)) {
     data.paramPhotos = Array.isArray(d.paramPhotos) ? d.paramPhotos : [];
   }
-  if (!data.mainPhoto && d.mainPhoto) {
-    data.mainPhoto = d.mainPhoto;
-  }
+  if (!data.mainPhoto && d.mainPhoto) data.mainPhoto = d.mainPhoto;
   d.data = data;
   return d;
 }
@@ -43,11 +41,14 @@ bot.action('action_publish', async (ctx) => {
 
   const endDate = d.data?.endDate ? new Date(d.data.endDate) : null;
   if (!endDate || endDate.getTime() <= Date.now()) {
-    await ctx.reply(
-      '❌ *Дата окончания аукциона уже прошла!*\n\n' +
-      'Измените дату окончания через кнопку «📅 Конец аукциона» и попробуйте снова.',
-      { parse_mode: 'Markdown' }
-    );
+    await ctx.reply('❌ *Дата окончания аукциона уже прошла!*\n\nИзмените дату окончания через кнопку «📅 Конец аукциона» и попробуйте снова.', { parse_mode: 'Markdown' });
+    return;
+  }
+
+  // ✅ Максимум 7 дней
+  const maxEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  if (endDate.getTime() > maxEnd.getTime()) {
+    await ctx.reply('❌ *Аукцион не может длиться дольше 7 дней!*', { parse_mode: 'Markdown' });
     return;
   }
 
@@ -56,13 +57,7 @@ bot.action('action_publish', async (ctx) => {
   if (isManual) {
     const paramPhotos = d.data.paramPhotos || [];
     if (paramPhotos.length === 0) {
-      await ctx.reply(
-        '❌ *Фото параметров обязательно!*\n\n' +
-        'Модерация должна сверить данные на скриншотах с вашим шаблоном.\n\n' +
-        '⚠️ *Скриншоты должны быть на английском языке!*\n\n' +
-        'Добавьте хотя бы одно фото параметров через кнопку «📸 Фото» → «📋 Фото параметров».',
-        { parse_mode: 'Markdown' }
-      );
+      await ctx.reply('❌ *Фото параметров обязательно!*\n\nДобавьте хотя бы одно фото параметров через «📸 Фото» → «📋 Фото параметров».', { parse_mode: 'Markdown' });
       return;
     }
   }
@@ -71,35 +66,32 @@ bot.action('action_publish', async (ctx) => {
   if (isManual) {
     try {
       const unchangedVerified = await templateService.isUnchangedVerified(ctx.from.id, d.data, d.category);
-      if (unchangedVerified) {
-        skipVerification = true;
-        console.log(`✅ Шаблон использован без изменений и уже верифицирован — публикуем сразу`);
-      }
-    } catch (e) {
-      console.error('Template check error:', e.message);
-    }
+      if (unchangedVerified) skipVerification = true;
+    } catch (e) { console.error('Template check error:', e.message); }
   }
 
   if (skipVerification) {
     try {
       const auction = await auctionService.approveAuction(d._id, 0);
 
-      try {
-        await ctx.telegram.sendMessage(
-          config.ADMIN_CHAT_ID,
-          `✅ *Аукцион опубликован автоматически (по шаблону без изменений).*\n\n` +
-          `🆔 ID: #${d._id.toString().slice(-6)}\n` +
-          `👤 Продавец: @${ctx.from.username || 'нет'} | ${ctx.from.id}\n\n` +
-          `[🔗 Перейти к посту](${auction.channelPostUrl || ''})`,
-          { parse_mode: 'Markdown', disable_web_page_preview: true }
-        );
-      } catch (e) {}
+      // ✅ Закреп
+      if (d.data.pinRequested && (d.data.pinDays || 0) > 0) {
+        try {
+          const pinService = require('../../../services/pin.service');
+          await pinService.requestPin(auction, d.data.pinDays);
+          await pinService.processQueue(bot);
+        } catch (e) { console.error('pin error:', e.message); }
+      }
 
       try {
         await ctx.telegram.sendMessage(
-          ctx.from.id,
-          `✅ Ваш аукцион опубликован на канале!\n\n${auction.channelPostUrl || ''}`
+          config.ADMIN_CHAT_ID,
+          `✅ *Аукцион опубликован автоматически (по шаблону без изменений).*\n\n[🔗 Перейти к посту](${auction.channelPostUrl || ''})`,
+          { parse_mode: 'Markdown', disable_web_page_preview: true }
         );
+      } catch (e) {}
+      try {
+        await ctx.telegram.sendMessage(ctx.from.id, `✅ Ваш аукцион опубликован на канале!\n\n${auction.channelPostUrl || ''}`);
       } catch (e) {}
 
       const isAdmin = config.ADMIN_IDS.includes(ctx.from.id);
@@ -115,10 +107,7 @@ bot.action('action_publish', async (ctx) => {
   await sendToAdminChat(ctx, d, isManual);
   await auctionService.submitForReview(d._id);
 
-  if (isManual) {
-    d.data.isManualFill = true;
-    await d.save();
-  }
+  if (isManual) { d.data.isManualFill = true; await d.save(); }
 
   const isAdmin = config.ADMIN_IDS.includes(ctx.from.id);
   await ctx.reply('✅ Отправлено на проверку.', keyboards.mainMenuKeyboard(isAdmin));
@@ -141,12 +130,7 @@ bot.action(/^fix_draft_(.+)$/, async (ctx) => {
   await ctx.answerCbQuery();
   await ctx.deleteMessage();
   if (!d) { await ctx.reply('❌ Черновик не найден'); return; }
-
-  if (d.userId !== ctx.from.id) {
-    await ctx.reply('❌ Нет доступа к этому черновику');
-    return;
-  }
-
+  if (d.userId !== ctx.from.id) { await ctx.reply('❌ Нет доступа к этому черновику'); return; }
   if (d.status !== 'needs_revision') { await ctx.reply('❌ Не требует доработки'); return; }
   d.status = 'draft';
   d.revisionComment = null;

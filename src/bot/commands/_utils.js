@@ -26,7 +26,6 @@ async function getAdminPanelText(username) {
   return `👑 Админ-панель\n\nДобро пожаловать, @${username || 'админ'}!\n\n📊 Статистика:\n📝 Ожидают проверки: ${pendingDrafts}\n🟢 Активных аукционов: ${activeAuctions}\n🚫 Заблокированных: ${bannedUsers}\n\nИспользуйте кнопки ниже:`;
 }
 
-// ✅ Проверка наличия username. Возвращает true, если можно продолжать.
 async function requireUsername(ctx) {
   const username = ctx.from?.username;
   if (username && String(username).trim().length > 0) return true;

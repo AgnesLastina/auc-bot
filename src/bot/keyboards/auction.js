@@ -100,11 +100,14 @@ const horseEditKeyboard = () => {
     ],
     [
       Markup.button.callback('📸 Фото', 'edit_photos'),
-      Markup.button.callback('✅ Опубликовать', 'action_publish')
+      Markup.button.callback('📌 Закрепить', 'action_pin')
     ],
     [
-      Markup.button.callback('💾 Сохранить шаблон', 'save_template'),
+      Markup.button.callback('✅ Опубликовать', 'action_publish'),
       Markup.button.callback('❌ Отменить', 'action_cancel')
+    ],
+    [
+      Markup.button.callback('💾 Сохранить шаблон', 'save_template')
     ]
   ]);
 };
@@ -132,6 +135,7 @@ const accessoryEditKeyboard = () => {
       Markup.button.callback('📸 Фото', 'edit_photos')
     ],
     [
+      Markup.button.callback('📌 Закрепить', 'action_pin'),
       Markup.button.callback('✅ Опубликовать', 'action_publish')
     ],
     [
@@ -160,6 +164,9 @@ const potionEditKeyboard = () => {
     ],
     [
       Markup.button.callback('📸 Фото', 'edit_photos'),
+      Markup.button.callback('📌 Закрепить', 'action_pin')
+    ],
+    [
       Markup.button.callback('✅ Опубликовать', 'action_publish')
     ],
     [
@@ -169,12 +176,8 @@ const potionEditKeyboard = () => {
   ]);
 };
 
-/**
- * Клавиатура для ручного дозаполнения полей после OCR.
- */
 const ocrManualFillKeyboard = (draftId, missingFields) => {
   const buttons = [];
-
   const fieldMap = {
     'SPECIES': { label: 'Вид', cb: 'edit_species' },
     'GENDER': { label: 'Пол', cb: 'edit_gender' },
@@ -191,7 +194,6 @@ const ocrManualFillKeyboard = (draftId, missingFields) => {
   }
 
   buttons.push([Markup.button.callback('✅ Готово', 'ocr_finish')]);
-
   return Markup.inlineKeyboard(buttons);
 };
 
