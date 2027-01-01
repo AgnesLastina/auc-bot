@@ -7,7 +7,7 @@ const User = require('../../db/models/User');
 const Auction = require('../../db/models/Auction');
 const AuctionDraft = require('../../db/models/AuctionDraft');
 const config = require('../../config');
-const { replyWithKeyboard, getAdminPanelText, isAdmin } = require('./_utils');
+const { isAdmin, replyWithKeyboard, clearUiMessages, replaceInterface, getAdminPanelText } = require('./_utils');
 
 bot.use(async (ctx, next) => {
   const txt = ctx.message?.text;
@@ -28,38 +28,18 @@ async function handleShowParams(ctx, auctionId) {
     if (allPhotos.length === 0) { await ctx.reply('❌ Для этой лошади нет дополнительных фото параметров'); return; }
     const user = await User.findOne({ telegramId: auction.userId });
     const sellerInfo = user ? `@${user.username || 'нет'}` : 'неизвестен';
-
-    await ctx.reply(
-      '📋 <b>Параметры лошади</b>\n\n' +
-      `🐴 Вид: ${auction.data?.species || 'Не указан'}\n` +
-      `📏 Рост: ${auction.data?.size || 'Не указан'}\n` +
-      `🚻 Пол: ${auction.data?.gender || 'Не указан'}\n` +
-      `🪽 Крылья: ${auction.data?.wings || 'нет'}\n` +
-      `🧬 Мутации: ${auction.data?.mutations || 'нет'}\n` +
-      `👑 Элдер: ${auction.data?.elder || 'нет'}\n\n` +
-      `👤 Продавец: ${sellerInfo}`,
-      { parse_mode: 'HTML' }
-    );
+    await ctx.reply('📋 <b>Параметры лошади</b>\n\n' + `🐴 Вид: ${auction.data?.species || 'Не указан'}\n` + `📏 Рост: ${auction.data?.size || 'Не указан'}\n` + `🚻 Пол: ${auction.data?.gender || 'Не указан'}\n` + `🪽 Крылья: ${auction.data?.wings || 'нет'}\n` + `🧬 Мутации: ${auction.data?.mutations || 'нет'}\n` + `👑 Элдер: ${auction.data?.elder || 'нет'}\n\n` + `👤 Продавец: ${sellerInfo}`, { parse_mode: 'HTML' });
     const paramsPhotos = (auction.data?.paramPhotos && auction.data.paramPhotos.length > 0) ? auction.data.paramPhotos : allPhotos.slice(1);
     if (paramsPhotos.length === 1) await ctx.replyWithPhoto(paramsPhotos[0]);
-    else if (paramsPhotos.length > 1) {
-      await ctx.replyWithMediaGroup(paramsPhotos.map((photo, index) => ({ type: 'photo', media: photo, caption: index === 0 ? `📸 Фото параметров (${paramsPhotos.length} шт.)` : '' })));
-    }
-    if (auction.channelPostUrl) {
-      await ctx.reply('🔗 Перейти к аукциону:', { reply_markup: { inline_keyboard: [[{ text: '🔗 Перейти к аукциону', url: auction.channelPostUrl }]] } });
-    }
+    else if (paramsPhotos.length > 1) await ctx.replyWithMediaGroup(paramsPhotos.map((photo, index) => ({ type: 'photo', media: photo, caption: index === 0 ? `📸 Фото параметров (${paramsPhotos.length} шт.)` : '' })));
+    if (auction.channelPostUrl) await ctx.reply('🔗 Перейти к аукциону:', { reply_markup: { inline_keyboard: [[{ text: '🔗 Перейти к аукциону', url: auction.channelPostUrl }]] } });
     await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
-  } catch (error) {
-    console.error('Horse params error:', error);
-    await ctx.reply('❌ Ошибка при загрузке параметров');
-    await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
-  }
+  } catch (error) { console.error('Horse params error:', error); await ctx.reply('❌ Ошибка при загрузке параметров'); }
 }
 
 bot.start(async (ctx) => {
   const userId = ctx.from.id;
   const payload = ctx.startPayload;
-
   if (payload) {
     const [action, ...idParts] = payload.split('_');
     const auctionId = idParts.join('_');
@@ -70,19 +50,17 @@ bot.start(async (ctx) => {
     if (action === 'buyout') return bids.handleBuyout(ctx, auctionId);
     if (action === 'params') return handleShowParams(ctx, auctionId);
   }
-
-  if (isAdmin(ctx)) return replyWithKeyboard(ctx, await getAdminPanelText(ctx.from.username), keyboards.adminPanelKeyboard());
-
+  if (isAdmin(ctx)) return replaceInterface(ctx, await getAdminPanelText(ctx.from.username), keyboards.adminPanelKeyboard());
   await auctionService.findOrCreateUser(userId, ctx.from);
-  const welcome = `༅༄࿓ Добро пожаловать в LUNALO!\n\nЗакрепите сообщение и используйте команду /start, если кнопки исчезнут!\n\nПожалуйста, сообщайте Агнес, если:\n• Пропала клавиатура\n• Возникла ошибка\n\nИспользуйте кнопки ниже.`;
-  await replyWithKeyboard(ctx, welcome);
+  await clearUiMessages(ctx);
+  await replaceInterface(ctx, `༅༄࿓ <b>Добро пожаловать в LUNALO!</b>\n\nЗакрепите сообщение и используйте команду /start, если кнопки исчезнут!\n\nПожалуйста, сообщайте Агнес, если:\n• Пропала клавиатура\n• Возникла ошибка\n\nИспользуйте кнопки ниже.`, keyboards.mainMenuKeyboard(false));
 });
 
 bot.command('status', async (ctx) => {
   if (!isAdmin(ctx)) return replyWithKeyboard(ctx, '⛔ Отказано');
   const health = require('../../services/health.service');
   const s = health.getStatus(), stats = await health.getStats();
-  await replyWithKeyboard(ctx, `📊 *Bot Status*\n\n✅ Status: ${s.healthy ? 'Healthy' : 'Issues'}\n⏱ Uptime: ${s.uptime}\n🗄 DB: ${s.dbConnected ? 'OK' : 'Fail'}\n⚠️ Errors: ${s.errors}\n\n📈 *Stats*\n🟢 Auctions: ${stats.activeAuctions}\n📝 Pending: ${stats.pendingDrafts}\n🚫 Banned: ${stats.bannedUsers}\n👥 Users: ${stats.totalUsers}`, { parse_mode: 'Markdown' });
+  await replyWithKeyboard(ctx, `📊 <b>Bot Status</b>\n\n✅ Status: ${s.healthy ? 'Healthy' : 'Issues'}\n⏱ Uptime: ${s.uptime}\n🗄 DB: ${s.dbConnected ? 'OK' : 'Fail'}\n⚠️ Errors: ${s.errors}\n\n📈 <b>Stats</b>\n🟢 Auctions: ${stats.activeAuctions}\n📝 Pending: ${stats.pendingDrafts}\n🚫 Banned: ${stats.bannedUsers}\n👥 Users: ${stats.totalUsers}`, { parse_mode: 'HTML' });
 });
 
 module.exports = { handleShowParams, replyWithKeyboard, getAdminPanelText };
