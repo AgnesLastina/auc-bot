@@ -29,7 +29,6 @@ async function buildProfileText(u) {
   );
 }
 
-// Главное меню (входная точка). Сверху приветствие + профиль, под ним inline-кнопки.
 async function renderMainMenu(ctx, u) {
   const text =
     `༅༄࿓ <b>Добро пожаловать в LUNALO!</b>\n` +
@@ -40,15 +39,20 @@ async function renderMainMenu(ctx, u) {
   await replaceInterface(ctx, text, { ...keyboards.mainInlineKeyboard(isAdmin(ctx)) });
 }
 
-// Показать профиль отдельным экраном (по кнопке «Профиль»/«В главное меню»)
 async function renderProfile(ctx) {
   const u = await auctionService.findOrCreateUser(ctx.from.id, ctx.from);
   const text = await buildProfileText(u);
   await replaceInterface(ctx, text, { ...keyboards.profileInlineKeyboard() });
 }
 
-// ============ NAV CALLBACKS ============
+// ✅ Алиасы «Назад» → главное меню
 bot.action('nav_main', async (ctx) => {
+  await ctx.answerCbQuery();
+  const u = await auctionService.findOrCreateUser(ctx.from.id, ctx.from);
+  await renderMainMenu(ctx, u);
+});
+
+bot.action('back_to_main', async (ctx) => {
   await ctx.answerCbQuery();
   const u = await auctionService.findOrCreateUser(ctx.from.id, ctx.from);
   await renderMainMenu(ctx, u);
@@ -65,6 +69,7 @@ bot.action('nav_create_auction', async (ctx) => {
 bot.action('nav_my_auctions', async (ctx) => { await ctx.answerCbQuery(); await require('./my-auctions').showMyAuctions(ctx); });
 bot.action('nav_participations', async (ctx) => { await ctx.answerCbQuery(); await require('./my-auctions').showParticipations(ctx); });
 bot.action('nav_kk', async (ctx) => { await ctx.answerCbQuery(); await require('./kk-orders').showKkMain(ctx); });
+
 bot.action('nav_admin', async (ctx) => {
   await ctx.answerCbQuery();
   if (!isAdmin(ctx)) return ctx.reply('⛔ Отказано');
@@ -72,16 +77,11 @@ bot.action('nav_admin', async (ctx) => {
   await replaceInterface(ctx, await getAdminPanelText(ctx.from.username), { ...keyboards.adminPanelInlineKeyboard() });
 });
 
-// ============ НАСТРОЙКИ УВЕДОМЛЕНИЙ ============
 bot.action('nav_notify', async (ctx) => {
   await ctx.answerCbQuery();
   const u = await User.findOne({ telegramId: ctx.from.id });
   const enabled = !!u?.notificationsEnabled;
-  await replaceInterface(
-    ctx,
-    `🔔 <b>Настройки уведомлений</b>\n\nТекущий статус: <b>${enabled ? 'включены' : 'выключены'}</b>`,
-    { ...keyboards.notifyInlineKeyboard(enabled) }
-  );
+  await replaceInterface(ctx, `🔔 <b>Настройки уведомлений</b>\n\nТекущий статус: <b>${enabled ? 'включены' : 'выключены'}</b>`, { ...keyboards.notifyInlineKeyboard(enabled) });
 });
 
 bot.action('notify_on', async (ctx) => {
@@ -96,26 +96,18 @@ bot.action('notify_off', async (ctx) => {
   await replaceInterface(ctx, `🔕 Уведомления <b>выключены</b>`, { ...keyboards.notifyInlineKeyboard(false) });
 });
 
-// ============ ПОДДЕРЖКА ============
 bot.action('nav_support', async (ctx) => {
   await ctx.answerCbQuery();
-  await replaceInterface(
-    ctx,
-    `🆘 <b>Поддержка</b>\n\nПо вопросам пишите: t.me/HL_auctions?direct\n\nОпишите ситуацию и приложите ID аукциона.`,
-    { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В главное меню', 'nav_main')]]) }
-  );
+  await replaceInterface(ctx, `🆘 <b>Поддержка</b>\n\nПо вопросам пишите: t.me/HL_auctions?direct\n\nОпишите ситуацию и приложите ID аукциона.`, { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В главное меню', 'nav_main')]]) });
 });
 
-// ============ ВАРНЫ / МАГАЗИН (под профилем) ============
 bot.action('profile_warnings', async (ctx) => {
   await ctx.answerCbQuery();
   const u = await User.findOne({ telegramId: ctx.from.id });
   if (!u) return ctx.reply('❌ Профиль не найден');
-
   const now = new Date();
   const active = (u.warnings || []).filter(w => new Date(w.expiresAt) > now);
   const expired = (u.warnings || []).filter(w => new Date(w.expiresAt) <= now);
-
   let text = `<b>⚠️ Варны</b>\n\nАктивные: ${active.length}\n\n`;
   if (active.length === 0) text += 'Активных варнов нет.';
   active.forEach((w, i) => {
@@ -125,7 +117,6 @@ bot.action('profile_warnings', async (ctx) => {
     text += `\nИстория (истёкшие): ${expired.length}\n`;
     expired.slice(-5).forEach((w) => { text += `• ${escapeHtml(w.reason || 'без причины')} — истёк ${moment(w.expiresAt).format('DD.MM.YYYY')}\n`; });
   }
-
   await replaceInterface(ctx, text, { ...keyboards.warningsInlineKeyboard() });
 });
 
@@ -136,15 +127,7 @@ bot.action('profile_shop', async (ctx) => {
   const pinService = require('../../services/pin.service');
   const price = await pinService.getPinPrice();
   const canBuy = Math.floor((u.points || 0) / price);
-
-  const text =
-    `<b>🛒 Магазин</b>\n\n` +
-    `💰 Баллы: <b>${u.points || 0}</b>\n` +
-    `📌 Цена закрепа: <b>${price}</b> баллов / 1 день\n` +
-    `📦 В наличии закрепов: <b>${u.pinDays || 0} дн.</b>\n` +
-    `🛍 Можно купить: <b>${canBuy} дн.</b>\n\n` +
-    `Введите количество дней для покупки.`;
-
+  const text = `<b>🛒 Магазин</b>\n\n💰 Баллы: <b>${u.points || 0}</b>\n📌 Цена закрепа: <b>${price}</b> баллов / 1 день\n📦 В наличии закрепов: <b>${u.pinDays || 0} дн.</b>\n🛍 Можно купить: <b>${canBuy} дн.</b>\n\nВведите количество дней для покупки.`;
   const buttons = [];
   if (canBuy > 0) {
     buttons.push([Markup.button.callback(`Купить 1 дн. (${price})`, 'shop_buy_1')]);
@@ -152,7 +135,6 @@ bot.action('profile_shop', async (ctx) => {
   }
   buttons.push([Markup.button.callback('✏️ Ввести количество', 'shop_buy_manual')]);
   buttons.push([Markup.button.callback('◀️ Назад', 'nav_profile')]);
-
   await replaceInterface(ctx, text, { ...Markup.inlineKeyboard(buttons) });
 });
 
@@ -162,11 +144,7 @@ bot.action(/^shop_buy_(\d+)$/, async (ctx) => {
   const pinService = require('../../services/pin.service');
   try {
     const r = await pinService.buyPins(ctx.from.id, days);
-    await replaceInterface(
-      ctx,
-      `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`,
-      { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) }
-    );
+    await replaceInterface(ctx, `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`, { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) });
   } catch (e) { await ctx.reply('❌ ' + e.message); }
 });
 
@@ -187,11 +165,7 @@ bot.on('text', async (ctx, next) => {
   const pinService = require('../../services/pin.service');
   try {
     const r = await pinService.buyPins(ctx.from.id, n);
-    await replaceInterface(
-      ctx,
-      `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`,
-      { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) }
-    );
+    await replaceInterface(ctx, `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`, { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) });
   } catch (e) { await ctx.reply('❌ ' + e.message); }
 });
 

@@ -7,15 +7,11 @@ const User = require('../../db/models/User');
 const Auction = require('../../db/models/Auction');
 const AuctionDraft = require('../../db/models/AuctionDraft');
 const config = require('../../config');
-const { isAdmin, replaceInterface, sendScreen, getAdminPanelText } = require('./_utils');
+const { isAdmin, replaceInterface, sendScreen, removeReplyKeyboard, getAdminPanelText } = require('./_utils');
 
-// Удаляем текст, набранный пользователем по старым кнопкам (если такие были)
+// Если пользователь жмёт старую reply-кнопку — снимаем клавиатуру и подсказываем
 bot.use(async (ctx, next) => {
-  const txt = ctx.message?.text;
-  if (txt && ctx.from?.id) {
-    const oldButtons = ['🛒 Создать аукцион', '📋 Мои аукционы', '🎯 Активные участия', '👤 Профиль', '🔔 Настройки уведомлений', '🆘 Поддержка / Спор', '👑 Админ-панель', '👤 Обычное меню', '📝 Ожидают проверки', '🟢 Активные аукционы', '🚫 Заблокированные', '📋 Логи модерации', '⚙️ Настройки бота', '🏆 Рейтинг', '💰 Баланс', '🐎 КК кони', '⚠️ Варны', '🛒 Магазин', '◀️ Назад'];
-    if (oldButtons.includes(txt)) setTimeout(async () => { try { await ctx.deleteMessage(); } catch (e) {} }, 500);
-  }
+  if (ctx.from?.id) await removeReplyKeyboard(ctx);
   return next();
 });
 
@@ -41,7 +37,6 @@ async function handleShowParams(ctx, auctionId) {
       `👤 Продавец: ${sellerInfo}`,
       { parse_mode: 'HTML' }
     );
-
     const paramsPhotos = (auction.data?.paramPhotos && auction.data.paramPhotos.length > 0) ? auction.data.paramPhotos : allPhotos.slice(1);
     if (paramsPhotos.length === 1) await ctx.replyWithPhoto(paramsPhotos[0]);
     else if (paramsPhotos.length > 1) {
@@ -59,10 +54,14 @@ async function handleShowParams(ctx, auctionId) {
   }
 }
 
-// Входная точка /start
 bot.start(async (ctx) => {
   const userId = ctx.from.id;
   const payload = ctx.startPayload;
+
+  // ✅ убираем старую клавиатуру сразу
+  try {
+    await ctx.telegram.sendMessage(ctx.chat.id, '⌨️', { reply_markup: { remove_keyboard: true } });
+  } catch (e) {}
 
   if (payload) {
     const [action, ...idParts] = payload.split('_');
@@ -78,7 +77,6 @@ bot.start(async (ctx) => {
   await auctionService.findOrCreateUser(userId, ctx.from);
   const u = await User.findOne({ telegramId: userId });
 
-  // Меню-точка входа строим через menu.js (чтобы не дублировать профиль)
   const { renderMainMenu } = require('./menu');
   await renderMainMenu(ctx, u);
 });

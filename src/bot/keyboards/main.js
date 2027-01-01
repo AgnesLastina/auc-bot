@@ -1,6 +1,5 @@
 const { Markup } = require('telegraf');
 
-// Главное inline-меню (входная точка /start и возвраты)
 const mainInlineKeyboard = (isAdmin = false) => {
   const rows = [
     [Markup.button.callback('🛒 Создать аукцион', 'nav_create_auction')],
@@ -12,25 +11,17 @@ const mainInlineKeyboard = (isAdmin = false) => {
   return Markup.inlineKeyboard(rows);
 };
 
-// Профиль (под сообщением профиля)
 const profileInlineKeyboard = () => Markup.inlineKeyboard([
   [Markup.button.callback('⚠️ Варны', 'profile_warnings'), Markup.button.callback('🛒 Магазин', 'profile_shop')],
   [Markup.button.callback('◀️ В главное меню', 'nav_main')]
 ]);
 
-const warningsInlineKeyboard = () => Markup.inlineKeyboard([
-  [Markup.button.callback('◀️ Назад', 'nav_profile')]
-]);
-
-const shopInlineKeyboard = () => Markup.inlineKeyboard([
-  [Markup.button.callback('◀️ Назад', 'nav_profile')]
-]);
-
+const warningsInlineKeyboard = () => Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'nav_profile')]]);
+const shopInlineKeyboard = () => Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'nav_profile')]]);
 const notifyInlineKeyboard = (enabled) => Markup.inlineKeyboard([
   [Markup.button.callback(enabled ? '❌ Выключить' : '✅ Включить', enabled ? 'notify_off' : 'notify_on')],
   [Markup.button.callback('◀️ Назад', 'nav_main')]
 ]);
-
 const adminPanelInlineKeyboard = () => Markup.inlineKeyboard([
   [Markup.button.callback('📝 Ожидают проверки', 'admin_pending'), Markup.button.callback('🟢 Активные аукционы', 'admin_active_0')],
   [Markup.button.callback('🚫 Заблокированные', 'admin_banned'), Markup.button.callback('📋 Логи модерации', 'admin_logs')],
@@ -39,24 +30,22 @@ const adminPanelInlineKeyboard = () => Markup.inlineKeyboard([
   [Markup.button.callback('◀️ В главное меню', 'nav_main')]
 ]);
 
-// Категории, поля, подтверждения — как были
+// ✅ Кнопка «Назад» ведёт на nav_main (а не back_to_main)
 const categoryKeyboard = () => Markup.inlineKeyboard([
   [Markup.button.callback('🐴 Лошадь', 'category_horse')],
   [Markup.button.callback('💍 Аксессуар', 'category_accessory')],
   [Markup.button.callback('🧪 Зелье', 'category_potion')],
-  [Markup.button.callback('◀️ Назад', 'back_to_main')]
+  [Markup.button.callback('◀️ Назад', 'nav_main')]
 ]);
 
 const yesNoKeyboard = (prefix) => Markup.inlineKeyboard([
   [Markup.button.callback('✅ Да', `${prefix}_yes`), Markup.button.callback('❌ Нет', `${prefix}_no`)],
   [Markup.button.callback('◀️ Назад', `${prefix}_back`)]
 ]);
-
 const genderKeyboard = () => Markup.inlineKeyboard([
   [Markup.button.callback('♂️ Мужской', 'gender_male'), Markup.button.callback('♀️ Женский', 'gender_female')],
   [Markup.button.callback('◀️ Назад', 'gender_back')]
 ]);
-
 const currencyKeyboard = () => Markup.inlineKeyboard([
   [Markup.button.callback('💰 Рубли', 'currency_rub')],
   [Markup.button.callback('🥈 Серебро [HL]', 'currency_hl')],

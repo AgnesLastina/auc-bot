@@ -4,23 +4,17 @@ const Auction = require('../../db/models/Auction');
 const AuctionDraft = require('../../db/models/AuctionDraft');
 const keyboards = require('../keyboards/main');
 
-const lastBotMsgId = new Map(); // userId -> id последнего сообщения-экрана
+const lastBotMsgId = new Map();
 const isAdmin = (ctx) => config.ADMIN_IDS.includes(ctx.from?.id);
 
 function escapeHtml(t) {
   return String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-/**
- * Удаляет предыдущий экран и отправляет новый.
- * Навигация — inline-кнопками под сообщением (reply-клавиатуры нет).
- */
 async function replaceInterface(ctx, text, extra = {}) {
   const uid = ctx.from?.id;
   const prev = lastBotMsgId.get(uid);
-  if (prev) {
-    try { await ctx.telegram.deleteMessage(ctx.chat.id, prev); } catch (e) {}
-  }
+  if (prev) { try { await ctx.telegram.deleteMessage(ctx.chat.id, prev); } catch (e) {} }
   const msg = await ctx.telegram.sendMessage(ctx.chat.id, text, {
     parse_mode: 'HTML',
     disable_web_page_preview: true,
@@ -30,16 +24,25 @@ async function replaceInterface(ctx, text, extra = {}) {
   return msg;
 }
 
-/**
- * Отправляет сообщение, не удаляя предыдущее (для уведомлений/ответов/ошибок).
- */
 async function sendScreen(ctx, text, extra = {}) {
-  const msg = await ctx.telegram.sendMessage(ctx.chat.id, text, {
+  return ctx.telegram.sendMessage(ctx.chat.id, text, {
     parse_mode: 'HTML',
     disable_web_page_preview: true,
     ...extra
   });
-  return msg;
+}
+
+// ✅ Принудительно убирает старую reply-клавиатуру у пользователя (один раз)
+async function removeReplyKeyboard(ctx) {
+  if (!ctx.from?.id) return;
+  if (ctx.session?.replyKeyboardRemoved) return;
+  try {
+    const msg = await ctx.telegram.sendMessage(ctx.chat.id, '⌨️ Клавиатура обновлена.', {
+      reply_markup: { remove_keyboard: true }
+    });
+    ctx.session.replyKeyboardRemoved = true;
+    setTimeout(async () => { try { await ctx.telegram.deleteMessage(ctx.chat.id, msg.message_id); } catch (e) {} }, 1500);
+  } catch (e) {}
 }
 
 async function getAdminPanelText(username) {
@@ -66,6 +69,7 @@ module.exports = {
   escapeHtml,
   replaceInterface,
   sendScreen,
+  removeReplyKeyboard,
   getAdminPanelText,
   requireUsername
 };
