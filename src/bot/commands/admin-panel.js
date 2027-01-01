@@ -21,7 +21,7 @@ async function renderActiveAuctionsPage(ctx, page = 0) {
   if (!total) {
     const text = 'Нет активных.';
     if (ctx.callbackQuery) {
-      try { await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboards.adminPanelKeyboard() }); return; }
+      try { await ctx.editMessageText(text, { parse_mode: 'HTML' }); return; }
       catch (e) { if (e.message?.includes('message is not modified')) return; }
     }
     return replyWithKeyboard(ctx, text, keyboards.adminPanelKeyboard());
@@ -75,6 +75,9 @@ async function renderActiveAuctionsPage(ctx, page = 0) {
 
   const m = await ctx.reply(msg, { parse_mode: 'HTML', disable_web_page_preview: true, ...kb });
   lastBotMsgId.set(ctx.from.id, m.message_id);
+
+  // ✅ Возвращаем reply-клавиатуру админа, если её нет
+  await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
 }
 
 // ============ АДМИН-ПАНЕЛЬ ============
@@ -138,6 +141,8 @@ bot.hears('📝 Ожидают проверки', async (ctx) => {
 
     try { await ctx.telegram.sendMessage(ctx.chat.id, text, kb); } catch (e) {}
   }
+
+  await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
 });
 
 // ============ АКТИВНЫЕ АУКЦИОНЫ ============
@@ -177,6 +182,7 @@ bot.hears('🚫 Заблокированные', async (ctx) => {
 
   const m = await ctx.reply(msg, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
   lastBotMsgId.set(ctx.from.id, m.message_id);
+  await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
 });
 
 bot.action(/^unban_(\d+)$/, async (ctx) => {
@@ -281,7 +287,7 @@ bot.on('text', async (ctx, next) => {
       await ModerationLog.create({
         adminId: ctx.from.id,
         targetUserId: uid,
-        action: mode === 'add' ? 'edit' : 'edit',
+        action: 'edit',
         reason: (mode === 'add' ? '+' : '−') + Math.abs(amount) + ' баллов' + (reason ? `: ${reason}` : '')
       }).catch(() => {});
 
@@ -291,6 +297,7 @@ bot.on('text', async (ctx, next) => {
       } catch (e) {}
 
       await ctx.reply(`✅ Готово. Пользователь ${uid}, ${mode === 'add' ? '+' : '−'}${Math.abs(amount)} баллов.`);
+      await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
       return;
     }
 
@@ -322,10 +329,12 @@ bot.on('text', async (ctx, next) => {
         );
       } catch (e) {}
 
+      await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
       return;
     }
   } catch (e) {
     await ctx.reply('❌ ' + e.message);
+    await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
   }
 });
 
