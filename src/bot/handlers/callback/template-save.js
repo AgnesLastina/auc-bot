@@ -14,16 +14,13 @@ bot.action('save_template', async (ctx) => {
 
   const data = draft.data || {};
   if (!data.species && !data.name) {
-    await ctx.reply(
-      '❌ Нечего сохранять — заполните хотя бы основные поля.',
-      Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'cancel_edit')]])
-    );
+    await ctx.reply('❌ Нечего сохранять — заполните хотя бы основные поля.', Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'cancel_edit')]]));
     return;
   }
 
   ctx.session.awaitingTemplateName = { draftId: draft._id, category: draft.category };
   const msg = await ctx.reply(
-    '💾 *Сохранение шаблона*\n\nВведите название шаблона (до 100 символов) или нажмите «Авто», чтобы сгенерировать автоматически:',
+    '💾 *Сохранение шаблона*\n\nВведите название шаблона (до 100 символов) или нажмите «Авто»:',
     {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
@@ -71,23 +68,26 @@ async function saveTemplateWithName(ctx, draftId, category, name) {
   };
 
   try {
-    const { template, created } = await templateService.saveTemplate(
-      ctx.from.id, category, dataToSave, name
-    );
+    const { template, created } = await templateService.saveTemplate(ctx.from.id, category, dataToSave, name);
     const photosCount = (template.data?.paramPhotos || []).length;
-    const expiresAt = template.expiresAt
-      ? new Date(template.expiresAt).toLocaleDateString('ru-RU')
-      : '';
+    const expiresAt = template.expiresAt ? new Date(template.expiresAt).toLocaleDateString('ru-RU') : '';
 
-    const msg = await ctx.reply(
-      created
-        ? `💾 *Шаблон сохранён!*\n\nИмя: *${template.name}*\n📸 Фото параметров: ${photosCount > 0 ? photosCount + ' шт.' : 'нет'}\n🗓 Удаление: *${expiresAt}*\n\nНайти все шаблоны можно в разделе «📋 Мои аукционы» → «📁 Шаблоны».`
-        : `💾 *Шаблон обновлён!*\n\nИмя: *${template.name}*\n📸 Фото параметров: ${photosCount > 0 ? photosCount + ' шт.' : 'нет'}\n🗓 Удаление: *${expiresAt}*`,
-      { parse_mode: 'Markdown' }
-    );
-    stateManager.addTempMessage(ctx, msg.message_id);
+    const text = created
+      ? `💾 *Шаблон сохранён!*\n\nИмя: *${template.name}*\n📸 Фото параметров: ${photosCount > 0 ? photosCount + ' шт.' : 'нет'}\n🗓 Удаление: *${expiresAt}*\n\nНайти шаблоны можно в «🛒 Создать аукцион» → категория → «📁 Шаблоны».`
+      : `💾 *Шаблон обновлён!*\n\nИмя: *${template.name}*\n📸 Фото параметров: ${photosCount > 0 ? photosCount + ' шт.' : 'нет'}\n🗓 Удаление: *${expiresAt}*`;
+
+    await ctx.reply(text, {
+      parse_mode: 'Markdown',
+      ...Markup.inlineKeyboard([[Markup.button.callback('❌ Закрыть', 'close_template_saved')]])
+    });
   } catch (error) {
     console.error('Save template error:', error);
     await ctx.reply('❌ Ошибка при сохранении шаблона');
   }
 }
+
+// ✅ Кнопка «Закрыть» у уведомления о сохранённом шаблоне
+bot.action('close_template_saved', async (ctx) => {
+  await ctx.answerCbQuery();
+  try { await ctx.deleteMessage(); } catch (e) {}
+});

@@ -8,17 +8,13 @@ const config = require('../../../config');
 const { validateRequiredFields, formatMissingFields } = require('../../../utils/helpers');
 const { sendToAdminChat } = require('./admin-send');
 const { showAuctionTemplate } = require('./template');
-const { requireUsername } = require('../../commands/_utils');
+const { isAdmin, replaceInterface, requireUsername } = require('../../commands/_utils');
 
-const safeDeleteCurrentMessage = async (ctx) => {
-  try { await ctx.deleteMessage(); } catch (e) {}
-};
+const safeDeleteCurrentMessage = async (ctx) => { try { await ctx.deleteMessage(); } catch (e) {} };
 
 function normalizePhotos(d) {
   const data = { ...(d.data || {}) };
-  if (!Array.isArray(data.paramPhotos)) {
-    data.paramPhotos = Array.isArray(d.paramPhotos) ? d.paramPhotos : [];
-  }
+  if (!Array.isArray(data.paramPhotos)) data.paramPhotos = Array.isArray(d.paramPhotos) ? d.paramPhotos : [];
   if (!data.mainPhoto && d.mainPhoto) data.mainPhoto = d.mainPhoto;
   d.data = data;
   return d;
@@ -41,11 +37,10 @@ bot.action('action_publish', async (ctx) => {
 
   const endDate = d.data?.endDate ? new Date(d.data.endDate) : null;
   if (!endDate || endDate.getTime() <= Date.now()) {
-    await ctx.reply('❌ *Дата окончания аукциона уже прошла!*\n\nИзмените дату окончания через кнопку «📅 Конец аукциона» и попробуйте снова.', { parse_mode: 'Markdown' });
+    await ctx.reply('❌ *Дата окончания аукциона уже прошла!*\n\nИзмените дату окончания через «📅 Конец аукциона».', { parse_mode: 'Markdown' });
     return;
   }
 
-  // ✅ Максимум 7 дней
   const maxEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
   if (endDate.getTime() > maxEnd.getTime()) {
     await ctx.reply('❌ *Аукцион не может длиться дольше 7 дней!*', { parse_mode: 'Markdown' });
@@ -54,7 +49,8 @@ bot.action('action_publish', async (ctx) => {
 
   const isManual = !!s.manualMode;
 
-  if (isManual) {
+  // ✅ Фото параметров обязательно ТОЛЬКО для лошадей
+  if (isManual && d.category === 'horse') {
     const paramPhotos = d.data.paramPhotos || [];
     if (paramPhotos.length === 0) {
       await ctx.reply('❌ *Фото параметров обязательно!*\n\nДобавьте хотя бы одно фото параметров через «📸 Фото» → «📋 Фото параметров».', { parse_mode: 'Markdown' });
@@ -74,7 +70,6 @@ bot.action('action_publish', async (ctx) => {
     try {
       const auction = await auctionService.approveAuction(d._id, 0);
 
-      // ✅ Закреп
       if (d.data.pinRequested && (d.data.pinDays || 0) > 0) {
         try {
           const pinService = require('../../../services/pin.service');
@@ -94,8 +89,9 @@ bot.action('action_publish', async (ctx) => {
         await ctx.telegram.sendMessage(ctx.from.id, `✅ Ваш аукцион опубликован на канале!\n\n${auction.channelPostUrl || ''}`);
       } catch (e) {}
 
-      const isAdmin = config.ADMIN_IDS.includes(ctx.from.id);
-      await ctx.reply('✅ Опубликовано (по сохранённому шаблону без изменений).', keyboards.mainMenuKeyboard(isAdmin));
+      await replaceInterface(ctx, '✅ Опубликовано (по сохранённому шаблону без изменений).', {
+        ...keyboards.mainInlineKeyboard(isAdmin(ctx))
+      });
       stateManager.clearState(ctx);
       return;
     } catch (err) {
@@ -109,19 +105,35 @@ bot.action('action_publish', async (ctx) => {
 
   if (isManual) { d.data.isManualFill = true; await d.save(); }
 
-  const isAdmin = config.ADMIN_IDS.includes(ctx.from.id);
-  await ctx.reply('✅ Отправлено на проверку.', keyboards.mainMenuKeyboard(isAdmin));
+  await replaceInterface(ctx, '✅ Отправлено на проверку.', { ...keyboards.mainInlineKeyboard(isAdmin(ctx)) });
   stateManager.clearState(ctx);
 });
 
+// ✅ «◀️ Назад» из анкеты: возврат к списку черновиков/выбору категории
 bot.action('action_cancel', async (ctx) => {
   await ctx.answerCbQuery();
   const s = stateManager.getState(ctx);
-  if (s?.draftId) await auctionService.cancelDraft(s.draftId);
+  if (s?.draftId) {
+    // черновик оставляем как draft, чтобы пользователь мог к нему вернуться
+    try { await auctionService.updateDraft(s.draftId, {}); } catch (e) {}
+  }
   await safeDeleteCurrentMessage(ctx);
-  const isAdmin = config.ADMIN_IDS.includes(ctx.from.id);
-  await ctx.reply('Создание отменено.', keyboards.mainMenuKeyboard(isAdmin));
   stateManager.clearState(ctx);
+
+  try {
+    await require('../drafts').showDraftsList(ctx, ctx.from.id);
+  } catch (e) {
+    await ctx.reply('📂 У вас нет сохранённых черновиков.\n\nВыберите категорию нового аукциона:', keyboards.categoryKeyboard());
+  }
+});
+
+// В publish.js, если использовался старый «Назад» — оставляем для совместимости
+bot.action('back_to_categories', async (ctx) => {
+  await ctx.answerCbQuery();
+  stateManager.clearState(ctx);
+  await safeDeleteCurrentMessage(ctx);
+  try { await require('../drafts').showDraftsList(ctx, ctx.from.id); }
+  catch (e) { await ctx.reply('📂 У вас нет сохранённых черновиков.\n\nВыберите категорию нового аукциона:', keyboards.categoryKeyboard()); }
 });
 
 bot.action(/^fix_draft_(.+)$/, async (ctx) => {

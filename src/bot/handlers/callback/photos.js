@@ -8,17 +8,21 @@ const { updateDraftField } = require('../draft.handler');
 const { showPhotoMenu } = require('../photo.handler');
 const { deleteMessages } = require('../../../utils/telegram-helpers');
 
-const safeDeleteCurrentMessage = async (ctx) => {
-  try { await ctx.deleteMessage(); } catch (e) {}
-};
+const safeDeleteCurrentMessage = async (ctx) => { try { await ctx.deleteMessage(); } catch (e) {} };
+
+// Удалить все временные сообщения (меню + превью фото)
+async function clearTemp(ctx) {
+  const tms = stateManager.getTempMessages(ctx);
+  await deleteMessages(ctx, tms);
+  stateManager.clearTempMessages(ctx);
+}
 
 bot.action('edit_photos', async (ctx) => {
   await ctx.answerCbQuery();
   const state = stateManager.getState(ctx);
   const draft = await AuctionDraft.findById(state.draftId);
-  const tms = stateManager.getTempMessages(ctx);
-  await deleteMessages(ctx, tms);
-  stateManager.clearTempMessages(ctx);
+  await clearTemp(ctx);
+  await safeDeleteCurrentMessage(ctx);
   await showPhotoMenu(ctx, draft);
 });
 
@@ -26,11 +30,11 @@ bot.action('photo_menu_main', async (ctx) => {
   await ctx.answerCbQuery();
   const state = stateManager.getState(ctx);
   const draft = await AuctionDraft.findById(state.draftId);
+  await clearTemp(ctx);
   await safeDeleteCurrentMessage(ctx);
 
   const mainPhotoExists = !!draft.data.mainPhoto;
   const buttons = [];
-
   if (!mainPhotoExists) {
     buttons.push([Markup.button.callback('➕ Добавить', 'photo_main_add')]);
   } else {
@@ -39,10 +43,10 @@ bot.action('photo_menu_main', async (ctx) => {
   }
   buttons.push([Markup.button.callback('◀️ Назад', 'photo_menu_back')]);
 
-  // ✅ Показываем текущее основное фото
   if (mainPhotoExists) {
     try {
-      await ctx.replyWithPhoto(draft.data.mainPhoto, { caption: '📷 Основное фото' });
+      const m = await ctx.replyWithPhoto(draft.data.mainPhoto, { caption: '📷 Основное фото' });
+      stateManager.addTempMessage(ctx, m.message_id);
     } catch (e) {}
   }
 
@@ -55,23 +59,22 @@ bot.action('photo_menu_main', async (ctx) => {
 
 bot.action('photo_main_add', async (ctx) => {
   await ctx.answerCbQuery();
+  await clearTemp(ctx);
   await safeDeleteCurrentMessage(ctx);
   stateManager.setAwaitingInput(ctx, 'mainPhoto', { type: 'mainPhoto' });
-  const msg = await ctx.reply(
-    '📷 Отправьте основное фото товара:',
-    Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'photo_menu_back')]])
-  );
+  const msg = await ctx.reply('📷 Отправьте основное фото товара:', Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'photo_menu_back')]]));
   stateManager.addTempMessage(ctx, msg.message_id);
 });
 
 bot.action('photo_main_delete', async (ctx) => {
   await ctx.answerCbQuery();
   const state = stateManager.getState(ctx);
+  await clearTemp(ctx);
   await safeDeleteCurrentMessage(ctx);
   await auctionService.updateDraft(state.draftId, { mainPhoto: null });
   await updateDraftField(ctx, state.draftId, { mainPhoto: null });
-  const msg = await ctx.reply('✅ Основное фото удалено');
-  stateManager.addTempMessage(ctx, msg.message_id);
+  const m = await ctx.reply('✅ Основное фото удалено');
+  stateManager.addTempMessage(ctx, m.message_id);
   const draft = await AuctionDraft.findById(state.draftId);
   await showPhotoMenu(ctx, draft);
 });
@@ -80,29 +83,28 @@ bot.action('photo_menu_params', async (ctx) => {
   await ctx.answerCbQuery();
   const state = stateManager.getState(ctx);
   const draft = await AuctionDraft.findById(state.draftId);
+  await clearTemp(ctx);
   await safeDeleteCurrentMessage(ctx);
 
   const paramPhotos = draft.data.paramPhotos || [];
   const count = paramPhotos.length;
 
-  // ✅ Показываем сами фото параметров
   if (count > 0) {
     try {
       if (count === 1) {
-        await ctx.replyWithPhoto(paramPhotos[0], { caption: '📋 Фото параметров (1/10)' });
+        const m = await ctx.replyWithPhoto(paramPhotos[0], { caption: '📋 Фото параметров (1/10)' });
+        stateManager.addTempMessage(ctx, m.message_id);
       } else {
-        const media = paramPhotos.map((id, i) => ({
-          type: 'photo',
-          media: id,
+        const msgs = await ctx.replyWithMediaGroup(paramPhotos.map((id, i) => ({
+          type: 'photo', media: id,
           caption: i === 0 ? `📋 Фото параметров (${count}/10)` : ''
-        }));
-        await ctx.replyWithMediaGroup(media);
+        })));
+        (msgs || []).forEach(m => stateManager.addTempMessage(ctx, m.message_id));
       }
     } catch (e) {}
   }
 
   const buttons = [[Markup.button.callback('➕ Добавить', 'photo_params_add')]];
-
   if (count > 0) {
     buttons.push([Markup.button.callback('🔄 Заменить все', 'photo_params_replace')]);
     buttons.push([Markup.button.callback('🗑 Удалить все', 'photo_params_delete')]);
@@ -110,7 +112,7 @@ bot.action('photo_menu_params', async (ctx) => {
   buttons.push([Markup.button.callback('◀️ Назад', 'photo_menu_back')]);
 
   const msg = await ctx.reply(
-    `📋 Фото параметров (${count}/10)\n\nФото параметров отображаются в ЛС при нажатии на кнопку "Параметры".\n\n⚠️ *Скриншоты должны быть на английском языке!*`,
+    `📋 Фото параметров (${count}/10)\n\nФото параметров отображаются в ЛС при нажатии «Параметры».\n\n⚠️ *Скриншоты должны быть на английском языке!*`,
     Markup.inlineKeyboard(buttons)
   );
   stateManager.addTempMessage(ctx, msg.message_id);
@@ -118,50 +120,47 @@ bot.action('photo_menu_params', async (ctx) => {
 
 bot.action('photo_params_add', async (ctx) => {
   await ctx.answerCbQuery();
+  await clearTemp(ctx);
   await safeDeleteCurrentMessage(ctx);
   stateManager.setAwaitingInput(ctx, 'paramPhotos', { type: 'paramPhotos' });
-  const msg = await ctx.reply(
-    '📋 Отправьте фото параметров (до 10):\nМожно отправлять по одному или несколько сразу.\n\n' +
-    '⚠️ *Скриншоты должны быть на английском языке!* Русский интерфейс не проверяется.',
-    Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'photo_menu_back')]])
-  );
+  const msg = await ctx.reply('📋 Отправьте фото параметров (до 10):\nМожно по одному или несколько сразу.\n\n⚠️ *Скриншоты должны быть на английском языке!*', Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'photo_menu_back')]]));
   stateManager.addTempMessage(ctx, msg.message_id);
 });
 
 bot.action('photo_params_replace', async (ctx) => {
   await ctx.answerCbQuery();
+  await clearTemp(ctx);
   await safeDeleteCurrentMessage(ctx);
   const state = stateManager.getState(ctx);
   await auctionService.updateDraft(state.draftId, { paramPhotos: [] });
   stateManager.setAwaitingInput(ctx, 'paramPhotos', { type: 'paramPhotos' });
-  const msg = await ctx.reply(
-    '📋 Отправьте новые фото параметров (до 10):\n\n' +
-    '⚠️ *Скриншоты должны быть на английском языке!*',
-    Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'photo_menu_back')]])
-  );
+  const msg = await ctx.reply('📋 Отправьте новые фото параметров (до 10):\n\n⚠️ *Скриншоты должны быть на английском языке!*', Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'photo_menu_back')]]));
   stateManager.addTempMessage(ctx, msg.message_id);
 });
 
 bot.action('photo_params_delete', async (ctx) => {
   await ctx.answerCbQuery();
-  await safeDeleteCurrentMessage(ctx);
   const state = stateManager.getState(ctx);
+  await clearTemp(ctx);
+  await safeDeleteCurrentMessage(ctx);
   await auctionService.updateDraft(state.draftId, { paramPhotos: [] });
   await updateDraftField(ctx, state.draftId, { paramPhotos: [] });
-  const msg = await ctx.reply('✅ Фото параметров удалены');
-  stateManager.addTempMessage(ctx, msg.message_id);
+  const m = await ctx.reply('✅ Фото параметров удалены');
+  stateManager.addTempMessage(ctx, m.message_id);
   const draft = await AuctionDraft.findById(state.draftId);
   await showPhotoMenu(ctx, draft);
 });
 
+// Возврат из меню фото к анкете + удаление всех временных (превью фото тоже)
 bot.action('photo_menu_back', async (ctx) => {
   await ctx.answerCbQuery();
   stateManager.clearAwaitingInput(ctx);
+  await clearTemp(ctx);
   await safeDeleteCurrentMessage(ctx);
   const state = stateManager.getState(ctx);
-  const tms = stateManager.getTempMessages(ctx);
-  await deleteMessages(ctx, tms);
-  stateManager.clearTempMessages(ctx);
   const draft = await AuctionDraft.findById(state.draftId);
-  await showPhotoMenu(ctx, draft);
+  if (draft) {
+    const { showAuctionTemplate } = require('./template');
+    await showAuctionTemplate(ctx, draft.category, draft, ctx.from.id);
+  }
 });
