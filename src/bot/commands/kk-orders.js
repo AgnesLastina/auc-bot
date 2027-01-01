@@ -17,18 +17,27 @@ function fmtOrder(o, idx) {
   return `${idx}. 🐎 КК конь: <b>${esc(o.percent)}</b>\n   Количество: <b>${o.quantity}</b>\n   Заказчик: ${who} (${o.userId})`;
 }
 
-// Удалить предыдущее сообщение с интерфейсом КК (если есть)
-async function deletePrevUi(ctx) {
+// Удалить предыдущее inline-сообщение (если есть)
+async function deletePrevInline(ctx) {
   const uid = ctx.from.id;
   const prev = lastBotMsgId.get(uid);
   if (prev) {
     try { await ctx.telegram.deleteMessage(ctx.chat.id, prev); } catch (e) {}
+    lastBotMsgId.delete(uid);
   }
 }
 
-// Отправить новое сообщение и запомнить его как текущее UI КК
-async function sendUi(ctx, text, extra = {}) {
-  const msg = await ctx.reply(text, extra);
+// Отправить reply-клавиатуру КК (гарантирует, что она не пропадёт)
+async function sendKkKeyboard(ctx, text = '🐎 <b>КК кони</b>\n\nВыберите действие:') {
+  const msg = await ctx.reply(text, { parse_mode: 'HTML', ...kkKb.kkMainKeyboard() });
+  lastBotMsgId.set(ctx.from.id, msg.message_id);
+  return msg;
+}
+
+// Отправить inline-сообщение (форма/список). Reply-клавиатура остаётся активной.
+async function sendInline(ctx, text, extra = {}) {
+  await deletePrevInline(ctx);
+  const msg = await ctx.reply(text, { parse_mode: 'HTML', ...extra });
   lastBotMsgId.set(ctx.from.id, msg.message_id);
   return msg;
 }
@@ -38,13 +47,8 @@ bot.hears('🐎 КК кони', async (ctx) => {
   if (!(await requireUsername(ctx))) return;
   ctx.session.kkScreen = 'main';
   ctx.session.kkDraft = null;
-  await deletePrevUi(ctx);
-
-  await sendUi(
-    ctx,
-    '🐎 <b>КК кони</b>\n\nВыберите действие:',
-    { parse_mode: 'HTML', ...kkKb.kkMainKeyboard() }
-  );
+  await deletePrevInline(ctx);
+  await sendKkKeyboard(ctx);
 });
 
 // Reply-кнопка «◀️ Назад» — работает для ВСЕХ разделов КК
@@ -53,24 +57,19 @@ bot.hears('◀️ Назад', async (ctx, next) => {
   if (!scr) return next();
 
   if (scr === 'main') {
-    // Из экрана КК → в главное меню
     ctx.session.kkScreen = null;
     ctx.session.kkDraft = null;
-    await deletePrevUi(ctx);
+    await deletePrevInline(ctx);
     await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
     return;
   }
 
-  // Из подразделов (buy/sell/my) → обратно на экран КК
+  // Из подразделов → обратно на экран КК
   ctx.session.kkDraft = null;
   ctx.session.kkAwaitingQty = false;
   ctx.session.kkScreen = 'main';
-  await deletePrevUi(ctx);
-  await sendUi(
-    ctx,
-    '🐎 <b>КК кони</b>\n\nВыберите действие:',
-    { parse_mode: 'HTML', ...kkKb.kkMainKeyboard() }
-  );
+  await deletePrevInline(ctx);
+  await sendKkKeyboard(ctx);
 });
 
 // ============ КУПИТЬ ============
@@ -78,16 +77,14 @@ bot.hears('🛒 Купить', async (ctx) => {
   if (!(await requireUsername(ctx))) return;
   ctx.session.kkDraft = { percent: null, quantity: null };
   ctx.session.kkScreen = 'buy';
-  await deletePrevUi(ctx);
-
-  await sendUi(
+  await sendInline(
     ctx,
     '🛒 <b>Новый заказ на КК коня</b>\n\n' +
     '1️⃣ Выберите процент\n' +
     '2️⃣ Укажите количество\n\n' +
     'После заполнения нажмите «✅ Опубликовать».\n' +
     'Для выхода нажмите «◀️ Назад» в клавиатуре.',
-    { parse_mode: 'HTML', ...kkKb.kkPercentKeyboard() }
+    kkKb.kkPercentKeyboard()
   );
 });
 
@@ -112,7 +109,7 @@ bot.on('text', async (ctx, next) => {
   if (!ctx.session?.kkAwaitingQty) return next();
   const text = ctx.message?.text?.trim();
   if (!text || text.startsWith('/')) return next();
-  if (text === '◀️ Назад') return next(); // обработает bot.hears('◀️ Назад')
+  if (text === '◀️ Назад') return next();
   const n = parseInt(text, 10);
   if (!Number.isInteger(n) || n < 1) {
     await ctx.reply('❌ Введите целое число от 1');
@@ -157,11 +154,8 @@ bot.action('kk_publish', async (ctx) => {
     ctx.session.kkDraft = null;
     ctx.session.kkScreen = 'main';
     try { await ctx.deleteMessage(); } catch (e) {}
-    await sendUi(
-      ctx,
-      '✅ Заказ опубликован!\n\n🐎 <b>КК кони</b>\n\nВыберите действие:',
-      { parse_mode: 'HTML', ...kkKb.kkMainKeyboard() }
-    );
+    await deletePrevInline(ctx);
+    await sendKkKeyboard(ctx, '✅ Заказ опубликован!\n\n🐎 <b>КК кони</b>\n\nВыберите действие:');
   } catch (e) {
     console.error('kk publish error:', e.message);
     await ctx.reply('❌ Ошибка при публикации заказа');
@@ -178,8 +172,7 @@ async function renderSellList(ctx, page = 0) {
       try { await ctx.editMessageText(text, { parse_mode: 'HTML' }); return; }
       catch (e) { if (e.message?.includes('message is not modified')) return; }
     }
-    await deletePrevUi(ctx);
-    await sendUi(ctx, text, { parse_mode: 'HTML' });
+    await sendInline(ctx, text);
     return;
   }
   const maxPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
@@ -221,13 +214,11 @@ async function renderSellList(ctx, page = 0) {
       if (e.message?.includes('message is not modified')) return;
     }
   }
-  await deletePrevUi(ctx);
-  await sendUi(ctx, text, { parse_mode: 'HTML', disable_web_page_preview: true, ...kb });
+  await sendInline(ctx, text, { disable_web_page_preview: true, ...kb });
 }
 
 bot.hears('💰 Продать', async (ctx) => {
   if (!(await requireUsername(ctx))) return;
-  await deletePrevUi(ctx);
   await renderSellList(ctx, 0);
 });
 
@@ -349,8 +340,7 @@ async function renderMyOrders(ctx, page = 0) {
       try { await ctx.editMessageText(text, { parse_mode: 'HTML' }); return; }
       catch (e) { if (e.message?.includes('message is not modified')) return; }
     }
-    await deletePrevUi(ctx);
-    await sendUi(ctx, text, { parse_mode: 'HTML' });
+    await sendInline(ctx, text);
     return;
   }
   const maxPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
@@ -392,13 +382,11 @@ async function renderMyOrders(ctx, page = 0) {
       if (e.message?.includes('message is not modified')) return;
     }
   }
-  await deletePrevUi(ctx);
-  await sendUi(ctx, text, { parse_mode: 'HTML', disable_web_page_preview: true, ...kb });
+  await sendInline(ctx, text, { disable_web_page_preview: true, ...kb });
 }
 
 bot.hears('📋 Мои заказы', async (ctx) => {
   if (!(await requireUsername(ctx))) return;
-  await deletePrevUi(ctx);
   await renderMyOrders(ctx, 0);
 });
 
