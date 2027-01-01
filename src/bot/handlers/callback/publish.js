@@ -20,6 +20,23 @@ function normalizePhotos(d) {
   return d;
 }
 
+// Возврат к выбору категории / списку черновиков
+async function backToCategories(ctx) {
+  const s = stateManager.getState(ctx);
+  if (s?.draftId) {
+    // оставляем черновик как draft, чтобы можно было к нему вернуться
+    try { await auctionService.updateDraft(s.draftId, {}); } catch (e) {}
+  }
+  await safeDeleteCurrentMessage(ctx);
+  stateManager.clearState(ctx);
+
+  try {
+    await require('../drafts').showDraftsList(ctx, ctx.from.id);
+  } catch (e) {
+    await ctx.reply('📂 У вас нет сохранённых черновиков.\n\nВыберите категорию нового аукциона:', keyboards.categoryKeyboard());
+  }
+}
+
 bot.action('action_publish', async (ctx) => {
   await ctx.answerCbQuery();
   if (!(await requireUsername(ctx))) return;
@@ -49,7 +66,7 @@ bot.action('action_publish', async (ctx) => {
 
   const isManual = !!s.manualMode;
 
-  // ✅ Фото параметров обязательно ТОЛЬКО для лошадей
+  // Фото параметров обязательно только для лошадей
   if (isManual && d.category === 'horse') {
     const paramPhotos = d.data.paramPhotos || [];
     if (paramPhotos.length === 0) {
@@ -109,31 +126,22 @@ bot.action('action_publish', async (ctx) => {
   stateManager.clearState(ctx);
 });
 
-// ✅ «◀️ Назад» из анкеты: возврат к списку черновиков/выбору категории
-bot.action('action_cancel', async (ctx) => {
+// Кнопка «◀️ Назад» в анкете
+bot.action('action_back_to_categories', async (ctx) => {
   await ctx.answerCbQuery();
-  const s = stateManager.getState(ctx);
-  if (s?.draftId) {
-    // черновик оставляем как draft, чтобы пользователь мог к нему вернуться
-    try { await auctionService.updateDraft(s.draftId, {}); } catch (e) {}
-  }
-  await safeDeleteCurrentMessage(ctx);
-  stateManager.clearState(ctx);
-
-  try {
-    await require('../drafts').showDraftsList(ctx, ctx.from.id);
-  } catch (e) {
-    await ctx.reply('📂 У вас нет сохранённых черновиков.\n\nВыберите категорию нового аукциона:', keyboards.categoryKeyboard());
-  }
+  await backToCategories(ctx);
 });
 
-// В publish.js, если использовался старый «Назад» — оставляем для совместимости
+// Алиас для старых сообщений с «❌ Отменить»
+bot.action('action_cancel', async (ctx) => {
+  await ctx.answerCbQuery();
+  await backToCategories(ctx);
+});
+
+// Совместимость
 bot.action('back_to_categories', async (ctx) => {
   await ctx.answerCbQuery();
-  stateManager.clearState(ctx);
-  await safeDeleteCurrentMessage(ctx);
-  try { await require('../drafts').showDraftsList(ctx, ctx.from.id); }
-  catch (e) { await ctx.reply('📂 У вас нет сохранённых черновиков.\n\nВыберите категорию нового аукциона:', keyboards.categoryKeyboard()); }
+  await backToCategories(ctx);
 });
 
 bot.action(/^fix_draft_(.+)$/, async (ctx) => {

@@ -58,7 +58,7 @@ const horseEditKeyboard = () => {
     [Markup.button.callback('💰 Нач. ставка', 'edit_start_price'), Markup.button.callback('📈 Мин. подъём', 'edit_min_step'), Markup.button.callback('⚡ Автовыкуп', 'edit_autobuyout')],
     [Markup.button.callback('📅 Конец аукциона', 'edit_end_date'), Markup.button.callback('⏰ Досрочное окончание', 'edit_early_end'), Markup.button.callback('🔒 Бронь', 'edit_reserve')],
     [Markup.button.callback('📸 Фото', 'edit_photos'), Markup.button.callback('📌 Закрепить', 'action_pin')],
-    [Markup.button.callback('✅ Опубликовать', 'action_publish'), Markup.button.callback('◀️ Назад', 'action_cancel')],
+    [Markup.button.callback('✅ Опубликовать', 'action_publish'), Markup.button.callback('◀️ Назад', 'action_back_to_categories')],
     [Markup.button.callback('💾 Сохранить шаблон', 'save_template')]
   ]);
 };
@@ -70,7 +70,7 @@ const accessoryEditKeyboard = () => {
     [Markup.button.callback('📈 Мин. подъём', 'edit_min_step'), Markup.button.callback('⚡ Автовыкуп', 'edit_autobuyout'), Markup.button.callback('📅 Конец аукциона', 'edit_end_date')],
     [Markup.button.callback('⏰ Досрочное окончание', 'edit_early_end'), Markup.button.callback('🔒 Бронь', 'edit_reserve'), Markup.button.callback('📸 Фото', 'edit_photos')],
     [Markup.button.callback('📌 Закрепить', 'action_pin'), Markup.button.callback('✅ Опубликовать', 'action_publish')],
-    [Markup.button.callback('💾 Сохранить шаблон', 'save_template'), Markup.button.callback('◀️ Назад', 'action_cancel')]
+    [Markup.button.callback('💾 Сохранить шаблон', 'save_template'), Markup.button.callback('◀️ Назад', 'action_back_to_categories')]
   ]);
 };
 
@@ -81,7 +81,7 @@ const potionEditKeyboard = () => {
     [Markup.button.callback('📅 Конец аукциона', 'edit_end_date'), Markup.button.callback('⏰ Досрочное окончание', 'edit_early_end'), Markup.button.callback('🔒 Бронь', 'edit_reserve')],
     [Markup.button.callback('📸 Фото', 'edit_photos'), Markup.button.callback('📌 Закрепить', 'action_pin')],
     [Markup.button.callback('✅ Опубликовать', 'action_publish')],
-    [Markup.button.callback('💾 Сохранить шаблон', 'save_template'), Markup.button.callback('◀️ Назад', 'action_cancel')]
+    [Markup.button.callback('💾 Сохранить шаблон', 'save_template'), Markup.button.callback('◀️ Назад', 'action_back_to_categories')]
   ]);
 };
 
