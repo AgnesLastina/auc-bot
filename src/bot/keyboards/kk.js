@@ -1,6 +1,6 @@
 const { Markup } = require('telegraf');
 
-const KK_PERCENTS = ['<73%', '73%', '78%', '82%', '86%', '>86%'];
+const KK_PERCENTS = ['>73%', '73%', '78%', '82%', '86%', '>86%'];
 
 function kkMainKeyboard() {
   return Markup.keyboard([
@@ -19,7 +19,7 @@ function kkPercentKeyboard() {
     rows.push(row);
   }
   rows.push([Markup.button.callback('🔢 Количество', 'kk_quantity')]);
-  rows.push([Markup.button.callback('✅ Опубликовать', 'kk_publish'), Markup.button.callback('❌ Отменить', 'kk_cancel')]);
+  rows.push([Markup.button.callback('✅ Опубликовать', 'kk_publish')]);
   return Markup.inlineKeyboard(rows);
 }
 
