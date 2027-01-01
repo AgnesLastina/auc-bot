@@ -21,6 +21,8 @@ function fmtOrder(o, idx) {
 bot.hears('🐎 КК кони', async (ctx) => {
   if (!(await requireUsername(ctx))) return;
   const uid = ctx.from.id;
+  ctx.session.kkScreen = 'main';
+  ctx.session.kkDraft = null;
   const prev = lastBotMsgId.get(uid);
   if (prev) try { await ctx.telegram.deleteMessage(ctx.chat.id, prev); } catch (e) {}
 
@@ -31,13 +33,34 @@ bot.hears('🐎 КК кони', async (ctx) => {
   lastBotMsgId.set(uid, msg.message_id);
 });
 
-bot.hears('◀️ Назад', async (ctx) => {
-  if (ctx.session?.kkScreen) {
+// Reply-кнопка «◀️ Назад» на экране КК → возврат в главное меню
+bot.hears('◀️ Назад', async (ctx, next) => {
+  if (ctx.session?.kkScreen === 'main') {
     ctx.session.kkScreen = null;
+    ctx.session.kkDraft = null;
     await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
-  } else {
     return;
   }
+  return next();
+});
+
+// Inline «◀️ Назад» внутри КК
+bot.action('kk_back_main', async (ctx) => {
+  await ctx.answerCbQuery();
+  ctx.session.kkScreen = 'main';
+  ctx.session.kkDraft = null;
+  try { await ctx.editMessageText('🐎 <b>КК кони</b>\n\nВыберите действие:', { parse_mode: 'HTML', ...kkKb.kkMainKeyboard() }); }
+  catch (e) { await ctx.reply('🐎 <b>КК кони</b>\n\nВыберите действие:', { parse_mode: 'HTML', ...kkKb.kkMainKeyboard() }); }
+});
+
+bot.action('kk_back_sell', async (ctx) => {
+  await ctx.answerCbQuery();
+  await renderSellList(ctx, ctx.session?.kkSellPage || 0);
+});
+
+bot.action('kk_back_my', async (ctx) => {
+  await ctx.answerCbQuery();
+  await renderMyOrders(ctx, ctx.session?.kkMyPage || 0);
 });
 
 // ============ КУПИТЬ ============
@@ -78,9 +101,9 @@ bot.action('kk_cancel', async (ctx) => {
   await ctx.answerCbQuery();
   ctx.session.kkDraft = null;
   ctx.session.kkAwaitingQty = false;
-  ctx.session.kkScreen = null;
+  ctx.session.kkScreen = 'main';
   try { await ctx.deleteMessage(); } catch (e) {}
-  await replyWithKeyboard(ctx, '❌ Заказ отменён', keyboards.mainMenuKeyboard(isAdmin(ctx)));
+  await ctx.reply('🐎 <b>КК кони</b>\n\nВыберите действие:', { parse_mode: 'HTML', ...kkKb.kkMainKeyboard() });
 });
 
 bot.on('text', async (ctx, next) => {
@@ -128,9 +151,9 @@ bot.action('kk_publish', async (ctx) => {
   try {
     await kkOrderService.createOrder(ctx.from.id, ctx.from.username || null, d.percent, d.quantity);
     ctx.session.kkDraft = null;
-    ctx.session.kkScreen = null;
+    ctx.session.kkScreen = 'main';
     try { await ctx.deleteMessage(); } catch (e) {}
-    await replyWithKeyboard(ctx, '✅ Заказ опубликован!', keyboards.mainMenuKeyboard(isAdmin(ctx)));
+    await ctx.reply('✅ Заказ опубликован!\n\n🐎 <b>КК кони</b>\n\nВыберите действие:', { parse_mode: 'HTML', ...kkKb.kkMainKeyboard() });
   } catch (e) {
     console.error('kk publish error:', e.message);
     await ctx.reply('❌ Ошибка при публикации заказа');
@@ -139,14 +162,16 @@ bot.action('kk_publish', async (ctx) => {
 
 // ============ ПРОДАТЬ ============
 async function renderSellList(ctx, page = 0) {
+  ctx.session.kkScreen = 'sell';
   const { items, total } = await kkOrderService.listActive(page, PAGE_SIZE);
   if (!total) {
     const text = '📭 Нет активных заказов на КК коней.';
+    const kb = Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'kk_back_main')]]);
     if (ctx.callbackQuery) {
-      try { await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboards.mainMenuKeyboard(isAdmin(ctx)) }); return; }
+      try { await ctx.editMessageText(text, { parse_mode: 'HTML', ...kb }); return; }
       catch (e) { if (e.message?.includes('message is not modified')) return; }
     }
-    return replyWithKeyboard(ctx, text, keyboards.mainMenuKeyboard(isAdmin(ctx)));
+    return ctx.reply(text, { parse_mode: 'HTML', ...kb });
   }
   const maxPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
   const safePage = Math.min(Math.max(0, page), maxPage);
@@ -170,12 +195,12 @@ async function renderSellList(ctx, page = 0) {
   });
 
   const nav = [];
-  if (safePage > 0) nav.push(Markup.button.callback('◀️ Назад', `kk_sell_page_${safePage - 1}`));
-  if (safePage < maxPage) nav.push(Markup.button.callback('Вперёд ▶️', `kk_sell_page_${safePage + 1}`));
+  if (safePage > 0) nav.push(Markup.button.callback('◀️ Пред.', `kk_sell_page_${safePage - 1}`));
+  if (safePage < maxPage) nav.push(Markup.button.callback('След. ▶️', `kk_sell_page_${safePage + 1}`));
   if (nav.length) buttons.push(nav);
 
   buttons.push([Markup.button.callback('🔄 Обновить', `kk_sell_refresh_${safePage}`)]);
-  buttons.push([Markup.button.callback('❌ Закрыть', 'kk_close')]);
+  buttons.push([Markup.button.callback('◀️ Назад', 'kk_back_main')]);
 
   const kb = Markup.inlineKeyboard(buttons);
 
@@ -193,7 +218,6 @@ async function renderSellList(ctx, page = 0) {
 
 bot.hears('💰 Продать', async (ctx) => {
   if (!(await requireUsername(ctx))) return;
-  ctx.session.kkScreen = 'sell';
   await renderSellList(ctx, 0);
 });
 
@@ -259,7 +283,7 @@ async function sendRespondMessage(ctx, order, responderId, responderUsername) {
     `🔢 Количество: <b>${order.quantity}</b>\n` +
     `👤 Заказчик: ${who} (${order.userId})`;
 
-  const backRow = [Markup.button.callback('◀️ К списку', `kk_sell_page_${ctx.session?.kkSellPage || 0}`)];
+  const backRow = [Markup.button.callback('◀️ К списку', 'kk_back_sell')];
   const linkRows = order.username ? [
     [Markup.button.url('👤 Профиль заказчика', `tg://user?id=${order.userId}`)],
     [Markup.button.url('💬 Написать заказчику', `tg://openmessage?user_id=${order.userId}`)]
@@ -308,14 +332,16 @@ bot.action(/^kk_respond_(\d+)$/, async (ctx) => {
 
 // ============ МОИ ЗАКАЗЫ ============
 async function renderMyOrders(ctx, page = 0) {
+  ctx.session.kkScreen = 'my';
   const { items, total } = await kkOrderService.listUserOrders(ctx.from.id, page, PAGE_SIZE);
   if (!total) {
     const text = '📭 У вас нет активных заказов на КК коней.';
+    const kb = Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'kk_back_main')]]);
     if (ctx.callbackQuery) {
-      try { await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboards.mainMenuKeyboard(isAdmin(ctx)) }); return; }
+      try { await ctx.editMessageText(text, { parse_mode: 'HTML', ...kb }); return; }
       catch (e) { if (e.message?.includes('message is not modified')) return; }
     }
-    return replyWithKeyboard(ctx, text, keyboards.mainMenuKeyboard(isAdmin(ctx)));
+    return ctx.reply(text, { parse_mode: 'HTML', ...kb });
   }
   const maxPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
   const safePage = Math.min(Math.max(0, page), maxPage);
@@ -339,12 +365,12 @@ async function renderMyOrders(ctx, page = 0) {
   });
 
   const nav = [];
-  if (safePage > 0) nav.push(Markup.button.callback('◀️ Назад', `kk_my_page_${safePage - 1}`));
-  if (safePage < maxPage) nav.push(Markup.button.callback('Вперёд ▶️', `kk_my_page_${safePage + 1}`));
+  if (safePage > 0) nav.push(Markup.button.callback('◀️ Пред.', `kk_my_page_${safePage - 1}`));
+  if (safePage < maxPage) nav.push(Markup.button.callback('След. ▶️', `kk_my_page_${safePage + 1}`));
   if (nav.length) buttons.push(nav);
 
   buttons.push([Markup.button.callback('🔄 Обновить', `kk_my_refresh_${safePage}`)]);
-  buttons.push([Markup.button.callback('❌ Закрыть', 'kk_close')]);
+  buttons.push([Markup.button.callback('◀️ Назад', 'kk_back_main')]);
 
   const kb = Markup.inlineKeyboard(buttons);
 
@@ -362,7 +388,6 @@ async function renderMyOrders(ctx, page = 0) {
 
 bot.hears('📋 Мои заказы', async (ctx) => {
   if (!(await requireUsername(ctx))) return;
-  ctx.session.kkScreen = 'my';
   await renderMyOrders(ctx, 0);
 });
 
