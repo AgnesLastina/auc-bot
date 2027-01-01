@@ -8,6 +8,11 @@ const { lastBotMsgId, isAdmin, replyWithKeyboard, requireUsername } = require('.
 
 const PAGE_SIZE = 5;
 
+// id сообщения экрана КК (с reply-клавиатурой) — не удаляем при переходе в подраздел
+const kkMainMsgId = new Map();
+// id inline-сообщения подраздела (форма/список) — удаляем при переходе
+const kkInlineMsgId = new Map();
+
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
@@ -17,28 +22,33 @@ function fmtOrder(o, idx) {
   return `${idx}. 🐎 КК конь: <b>${esc(o.percent)}</b>\n   Количество: <b>${o.quantity}</b>\n   Заказчик: ${who} (${o.userId})`;
 }
 
-// Удалить предыдущее inline-сообщение (если есть)
-async function deletePrevInline(ctx) {
+async function deleteInline(ctx) {
   const uid = ctx.from.id;
-  const prev = lastBotMsgId.get(uid);
-  if (prev) {
-    try { await ctx.telegram.deleteMessage(ctx.chat.id, prev); } catch (e) {}
-    lastBotMsgId.delete(uid);
+  const id = kkInlineMsgId.get(uid);
+  if (id) {
+    try { await ctx.telegram.deleteMessage(ctx.chat.id, id); } catch (e) {}
+    kkInlineMsgId.delete(uid);
   }
 }
 
-// Отправить reply-клавиатуру КК (гарантирует, что она не пропадёт)
-async function sendKkKeyboard(ctx, text = '🐎 <b>КК кони</b>\n\nВыберите действие:') {
-  const msg = await ctx.reply(text, { parse_mode: 'HTML', ...kkKb.kkMainKeyboard() });
+async function sendInline(ctx, text, extra = {}) {
+  await deleteInline(ctx);
+  const msg = await ctx.reply(text, { parse_mode: 'HTML', ...extra });
+  kkInlineMsgId.set(ctx.from.id, msg.message_id);
   lastBotMsgId.set(ctx.from.id, msg.message_id);
   return msg;
 }
 
-// Отправить inline-сообщение (форма/список). Reply-клавиатура остаётся активной.
-async function sendInline(ctx, text, extra = {}) {
-  await deletePrevInline(ctx);
-  const msg = await ctx.reply(text, { parse_mode: 'HTML', ...extra });
-  lastBotMsgId.set(ctx.from.id, msg.message_id);
+// Отправляем экран КК с reply-клавиатурой (один раз при входе / возврате)
+async function sendKkMain(ctx, text = '🐎 <b>КК кони</b>\n\nВыберите действие:') {
+  const uid = ctx.from.id;
+  const prev = kkMainMsgId.get(uid);
+  if (prev) {
+    try { await ctx.telegram.deleteMessage(ctx.chat.id, prev); } catch (e) {}
+  }
+  const msg = await ctx.reply(text, { parse_mode: 'HTML', ...kkKb.kkMainKeyboard() });
+  kkMainMsgId.set(uid, msg.message_id);
+  lastBotMsgId.set(uid, msg.message_id);
   return msg;
 }
 
@@ -47,8 +57,8 @@ bot.hears('🐎 КК кони', async (ctx) => {
   if (!(await requireUsername(ctx))) return;
   ctx.session.kkScreen = 'main';
   ctx.session.kkDraft = null;
-  await deletePrevInline(ctx);
-  await sendKkKeyboard(ctx);
+  await deleteInline(ctx);
+  await sendKkMain(ctx);
 });
 
 // Reply-кнопка «◀️ Назад» — работает для ВСЕХ разделов КК
@@ -59,17 +69,25 @@ bot.hears('◀️ Назад', async (ctx, next) => {
   if (scr === 'main') {
     ctx.session.kkScreen = null;
     ctx.session.kkDraft = null;
-    await deletePrevInline(ctx);
+    await deleteInline(ctx);
+    const uid = ctx.from.id;
+    const prevMain = kkMainMsgId.get(uid);
+    if (prevMain) { try { await ctx.telegram.deleteMessage(ctx.chat.id, prevMain); } catch (e) {} kkMainMsgId.delete(uid); }
     await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
     return;
   }
 
-  // Из подразделов → обратно на экран КК
+  // Из подразделов → обратно на экран КК (сообщение экрана КК остаётся, inline удаляем)
   ctx.session.kkDraft = null;
   ctx.session.kkAwaitingQty = false;
   ctx.session.kkScreen = 'main';
-  await deletePrevInline(ctx);
-  await sendKkKeyboard(ctx);
+  await deleteInline(ctx);
+
+  // Если сообщения экрана КК нет (например, удалили) — отправим заново
+  const uid = ctx.from.id;
+  if (!kkMainMsgId.get(uid)) {
+    await sendKkMain(ctx);
+  }
 });
 
 // ============ КУПИТЬ ============
@@ -77,6 +95,12 @@ bot.hears('🛒 Купить', async (ctx) => {
   if (!(await requireUsername(ctx))) return;
   ctx.session.kkDraft = { percent: null, quantity: null };
   ctx.session.kkScreen = 'buy';
+
+  // Если экрана КК нет — создаём его (с reply-клавиатурой), чтобы клавиатура не пропала
+  if (!kkMainMsgId.get(ctx.from.id)) {
+    await sendKkMain(ctx);
+  }
+
   await sendInline(
     ctx,
     '🛒 <b>Новый заказ на КК коня</b>\n\n' +
@@ -154,8 +178,8 @@ bot.action('kk_publish', async (ctx) => {
     ctx.session.kkDraft = null;
     ctx.session.kkScreen = 'main';
     try { await ctx.deleteMessage(); } catch (e) {}
-    await deletePrevInline(ctx);
-    await sendKkKeyboard(ctx, '✅ Заказ опубликован!\n\n🐎 <b>КК кони</b>\n\nВыберите действие:');
+    kkInlineMsgId.delete(ctx.from.id);
+    await sendKkMain(ctx, '✅ Заказ опубликован!\n\n🐎 <b>КК кони</b>\n\nВыберите действие:');
   } catch (e) {
     console.error('kk publish error:', e.message);
     await ctx.reply('❌ Ошибка при публикации заказа');
@@ -165,6 +189,11 @@ bot.action('kk_publish', async (ctx) => {
 // ============ ПРОДАТЬ ============
 async function renderSellList(ctx, page = 0) {
   ctx.session.kkScreen = 'sell';
+
+  if (!kkMainMsgId.get(ctx.from.id)) {
+    await sendKkMain(ctx);
+  }
+
   const { items, total } = await kkOrderService.listActive(page, PAGE_SIZE);
   if (!total) {
     const text = '📭 Нет активных заказов на КК коней.\n\nДля выхода нажмите «◀️ Назад» в клавиатуре.';
@@ -333,6 +362,11 @@ bot.action(/^kk_respond_(\d+)$/, async (ctx) => {
 // ============ МОИ ЗАКАЗЫ ============
 async function renderMyOrders(ctx, page = 0) {
   ctx.session.kkScreen = 'my';
+
+  if (!kkMainMsgId.get(ctx.from.id)) {
+    await sendKkMain(ctx);
+  }
+
   const { items, total } = await kkOrderService.listUserOrders(ctx.from.id, page, PAGE_SIZE);
   if (!total) {
     const text = '📭 У вас нет активных заказов на КК коней.\n\nДля выхода нажмите «◀️ Назад» в клавиатуре.';
