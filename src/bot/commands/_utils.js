@@ -4,68 +4,41 @@ const Auction = require('../../db/models/Auction');
 const AuctionDraft = require('../../db/models/AuctionDraft');
 const keyboards = require('../keyboards/main');
 
-const anchorMsgId = new Map(); // userId -> message_id единственного «якорного» сообщения
+const lastBotMsgId = new Map(); // userId -> id последнего сообщения-интерфейса (для удаления при переходе)
 const isAdmin = (ctx) => config.ADMIN_IDS.includes(ctx.from?.id);
 
 /**
- * Рендерит экран в личке: редактирует якорное сообщение (или отправляет новое, если его нет).
- * Всегда передаёт reply-клавиатуру — она не пропадает.
+ * Отправляет сообщение с reply-клавиатурой, НЕ удаляя предыдущее сообщение
+ * (иначе Telegram сбрасывает reply-клавиатуру).
  */
-async function renderScreen(ctx, text, replyKeyboard, extra = {}) {
+async function replyWithKeyboard(ctx, text, extra = {}) {
   const uid = ctx.from?.id;
-  const prevId = anchorMsgId.get(uid);
-
-  const opts = {
-    parse_mode: extra.parse_mode || 'HTML',
-    disable_web_page_preview: extra.disable_web_page_preview !== undefined ? extra.disable_web_page_preview : true,
-    ...(replyKeyboard ? { reply_markup: replyKeyboard.reply_markup } : {})
-  };
-
-  if (prevId) {
-    try {
-      await ctx.telegram.editMessageText(ctx.chat.id, prevId, null, text, opts);
-      return;
-    } catch (e) {
-      const msg = e?.message || '';
-      if (msg.includes('message is not modified')) return;
-      // Сообщение могло быть удалено/стать фото — отправим новое
-    }
+  if (!extra.reply_markup) {
+    extra.reply_markup = keyboards.mainMenuKeyboard(isAdmin(ctx)).reply_markup;
   }
-
-  const msg = await ctx.telegram.sendMessage(ctx.chat.id, text, opts);
-  anchorMsgId.set(uid, msg.message_id);
+  const msg = await ctx.telegram.sendMessage(ctx.chat.id, text, extra);
+  lastBotMsgId.set(uid, msg.message_id);
   return msg;
 }
 
-// Для экранов с фото (анкета/фото параметров) — редактируем caption или шлём новое
-async function renderPhotoScreen(ctx, photo, caption, replyKeyboard, extra = {}) {
+/**
+ * Удаляет предыдущее сообщение-интерфейс (если есть) и запоминает новое.
+ * Используется при переходах между разделами, чтобы старый интерфейс исчезал.
+ * ВАЖНО: не удаляет сообщение, если оно является единственным с reply-клавиатурой —
+ * мы удаляем только предыдущий интерфейс, а новый шлём с клавиатурой сразу.
+ */
+async function replaceInterface(ctx, text, extra = {}) {
   const uid = ctx.from?.id;
-  const prevId = anchorMsgId.get(uid);
-  const opts = {
-    parse_mode: extra.parse_mode || 'HTML',
-    ...(replyKeyboard ? { reply_markup: replyKeyboard.reply_markup } : {})
-  };
-  if (prevId) {
-    try {
-      await ctx.telegram.editMessageCaption(ctx.chat.id, prevId, null, caption, opts);
-      return;
-    } catch (e) {
-      const msg = e?.message || '';
-      if (msg.includes('message is not modified')) return;
-    }
+  const prev = lastBotMsgId.get(uid);
+  if (prev) {
+    try { await ctx.telegram.deleteMessage(ctx.chat.id, prev); } catch (e) {}
   }
-  const m = await ctx.telegram.sendPhoto(ctx.chat.id, photo, { caption, ...opts });
-  anchorMsgId.set(uid, m.message_id);
-  return m;
-}
-
-async function clearAnchor(ctx) {
-  const uid = ctx.from?.id;
-  const id = anchorMsgId.get(uid);
-  if (id) {
-    try { await ctx.telegram.deleteMessage(ctx.chat.id, id); } catch (e) {}
-    anchorMsgId.delete(uid);
+  if (!extra.reply_markup) {
+    extra.reply_markup = keyboards.mainMenuKeyboard(isAdmin(ctx)).reply_markup;
   }
+  const msg = await ctx.telegram.sendMessage(ctx.chat.id, text, extra);
+  lastBotMsgId.set(uid, msg.message_id);
+  return msg;
 }
 
 async function getAdminPanelText(username) {
@@ -74,7 +47,7 @@ async function getAdminPanelText(username) {
     Auction.countDocuments({ status: 'active' }),
     User.countDocuments({ isAuctionBanned: true })
   ]);
-  return `👑 <b>Админ-панель</b>\n\nДобро пожаловать, @${username || 'админ'}!\n\n📊 Статистика:\n📝 Ожидают проверки: ${pendingDrafts}\n🟢 Активных аукционов: ${activeAuctions}\n🚫 Заблокированных: ${bannedUsers}\n\nИспользуйте кнопки ниже:`;
+  return `👑 Админ-панель\n\nДобро пожаловать, @${username || 'админ'}!\n\n📊 Статистика:\n📝 Ожидают проверки: ${pendingDrafts}\n🟢 Активных аукционов: ${activeAuctions}\n🚫 Заблокированных: ${bannedUsers}\n\nИспользуйте кнопки ниже:`;
 }
 
 async function requireUsername(ctx) {
@@ -90,11 +63,10 @@ async function requireUsername(ctx) {
 }
 
 module.exports = {
-  anchorMsgId,
+  lastBotMsgId,
   isAdmin,
-  renderScreen,
-  renderPhotoScreen,
-  clearAnchor,
+  replyWithKeyboard,
+  replaceInterface,
   getAdminPanelText,
   requireUsername
 };

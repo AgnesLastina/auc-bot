@@ -6,7 +6,7 @@ const config = require('../../config');
 const moment = require('moment');
 const { Markup } = require('telegraf');
 const keyboards = require('../keyboards/main');
-const { lastBotMsgId, isAdmin, replyWithKeyboard } = require('./_utils');
+const { lastBotMsgId, isAdmin, replyWithKeyboard, replaceInterface } = require('./_utils');
 
 const PARTICIPATION_PAGE_SIZE = 5;
 
@@ -18,8 +18,7 @@ async function renderParticipationsPage(ctx, page = 0) {
       try { await ctx.editMessageText(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard([[Markup.button.callback('❌ Закрыть', 'close_my_auctions')]]) }); return; }
       catch (e) { if (e.message?.includes('message is not modified')) return; }
     }
-    const msg = await ctx.reply(text, Markup.inlineKeyboard([[Markup.button.callback('❌ Закрыть', 'close_my_auctions')]]));
-    lastBotMsgId.set(ctx.from.id, msg.message_id);
+    await replaceInterface(ctx, text, Markup.inlineKeyboard([[Markup.button.callback('❌ Закрыть', 'close_my_auctions')]]));
     return;
   }
 
@@ -66,8 +65,8 @@ async function renderParticipationsPage(ctx, page = 0) {
     try { await ctx.editMessageText(message, { parse_mode: 'HTML', disable_web_page_preview: true, ...kb }); return; }
     catch (e) { if (e.message?.includes('message is not modified')) return; }
   }
-  const msg = await ctx.reply(message, { parse_mode: 'HTML', disable_web_page_preview: true, ...kb });
-  lastBotMsgId.set(ctx.from.id, msg.message_id);
+
+  await replaceInterface(ctx, message, { parse_mode: 'HTML', disable_web_page_preview: true, ...kb });
 }
 
 bot.hears('🎯 Активные участия', async (ctx) => {
@@ -118,12 +117,12 @@ bot.action(/^watch_from_participation_(.+)$/, async (ctx) => {
   await require('../handlers/bids').handleWatch(ctx, ctx.match[1]);
 });
 
+// ============ Мои аукционы ============
 bot.hears('📋 Мои аукционы', async (ctx) => {
   try {
     const auctions = await Auction.find({ userId: ctx.from.id, status: 'active' }).sort({ createdAt: -1 });
     if (!auctions.length) {
-      const msg = await ctx.reply('У вас нет активных аукционов.', Markup.inlineKeyboard([[Markup.button.callback('❌ Закрыть', 'close_my_auctions')]]));
-      return lastBotMsgId.set(ctx.from.id, msg.message_id);
+      return replaceInterface(ctx, 'У вас нет активных аукционов.', Markup.inlineKeyboard([[Markup.button.callback('❌ Закрыть', 'close_my_auctions')]]));
     }
     let message = '📋 *Ваши активные аукционы:*\n\n';
     const auctionMap = {}; let idx = 1;
@@ -140,7 +139,7 @@ bot.hears('📋 Мои аукционы', async (ctx) => {
       }
     }
     ctx.session.myAuctionsMap = auctionMap;
-    await replyWithKeyboard(ctx, message, { parse_mode: 'Markdown', disable_web_page_preview: true, ...Markup.inlineKeyboard([[Markup.button.callback('📌 Выбрать', 'select_my_auction')], [Markup.button.callback('❌ Закрыть', 'close_my_auctions')]]) });
+    await replaceInterface(ctx, message, { parse_mode: 'Markdown', disable_web_page_preview: true, ...Markup.inlineKeyboard([[Markup.button.callback('📌 Выбрать', 'select_my_auction')], [Markup.button.callback('❌ Закрыть', 'close_my_auctions')]]) });
   } catch (e) { await replyWithKeyboard(ctx, 'Произошла ошибка.'); }
 });
 
@@ -198,23 +197,16 @@ bot.action(/^confirm_cancel_auction_(.+)$/, async (ctx) => {
   if (!a) return replyWithKeyboard(ctx, '❌ Не найден');
 
   const hadBids = a.bids?.length > 0;
-
   if (hadBids) {
     const warningsService = require('../../services/warnings.service');
     const pointsService = require('../../services/points.service');
-
-    await User.updateOne(
-      { telegramId: a.userId },
-      {
-        isAuctionBanned: true,
-        auctionBanReason: 'Отмена аукциона со ставками',
-        auctionBanUntil: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
-      }
-    );
-
+    await User.updateOne({ telegramId: a.userId }, {
+      isAuctionBanned: true,
+      auctionBanReason: 'Отмена аукциона со ставками',
+      auctionBanUntil: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
+    });
     try { await warningsService.addWarning(a.userId, ctx.from.id, 'Отмена аукциона со ставками'); } catch (e) {}
     try { await pointsService.removePoints(a.userId, 15, 'Отмена аукциона со ставками'); } catch (e) {}
-
     try {
       await ModerationLog.create({
         auctionId: a._id,

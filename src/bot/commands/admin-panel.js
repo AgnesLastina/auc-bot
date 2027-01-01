@@ -7,14 +7,58 @@ const moment = require('moment');
 const keyboards = require('../keyboards/main');
 const config = require('../../config');
 const { Markup } = require('telegraf');
-const { isAdmin, renderScreen, getAdminPanelText } = require('./_utils');
+const { lastBotMsgId, isAdmin, replyWithKeyboard, replaceInterface, getAdminPanelText } = require('./_utils');
 
-function esc(t) { return String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 const ACTIVE_PAGE_SIZE = 5;
 
+function escapeHtml(text) {
+  if (text === undefined || text === null) return '';
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+async function renderActiveAuctionsPage(ctx, page = 0) {
+  const total = await Auction.countDocuments({ status: 'active' });
+  if (!total) return replaceInterface(ctx, 'Нет активных.', keyboards.adminPanelKeyboard());
+
+  const maxPage = Math.max(0, Math.ceil(total / ACTIVE_PAGE_SIZE) - 1);
+  const safePage = Math.min(Math.max(0, page), maxPage);
+
+  const active = await Auction.find({ status: 'active' })
+    .sort({ createdAt: -1 })
+    .skip(safePage * ACTIVE_PAGE_SIZE)
+    .limit(ACTIVE_PAGE_SIZE);
+
+  let msg = `<b>🟢 Активные аукционы</b> (стр. ${safePage + 1}/${maxPage + 1})\n\n`;
+
+  for (const a of active) {
+    const seller = await User.findOne({ telegramId: a.userId });
+    const sellerInfo = seller?.username ? `@${escapeHtml(seller.username)}` : `ID ${a.userId}`;
+    const link = a.channelPostUrl || '';
+    const lot = escapeHtml(a.data?.name || a.data?.species || 'Аукцион');
+    const currency = escapeHtml(a.data?.currency || '');
+    const bid = escapeHtml(a.currentBidDisplay || a.currentBid || a.data?.startPrice || '0');
+    const leader = a.currentLeader
+      ? (a.currentLeader.username ? `@${escapeHtml(a.currentLeader.username)}` : `ID ${a.currentLeader.userId}`)
+      : 'нет ставок';
+
+    msg += `📦 <b>${lot}</b>\n👤 Автор: ${sellerInfo}\n💰 Ставка: ${bid} ${currency}\n🏆 Лидер: ${leader}\n📅 Конец: ${moment(a.endDate).format('DD.MM.YYYY HH:mm')}\n`;
+    if (link) msg += `🔗 <a href="${escapeHtml(link)}">Перейти к посту</a>\n`;
+    msg += `\n`;
+  }
+
+  await replaceInterface(ctx, msg, { parse_mode: 'HTML', disable_web_page_preview: true, ...keyboards.adminPanelKeyboard() });
+}
+
 bot.hears('👑 Админ-панель', async (ctx) => {
-  if (!isAdmin(ctx)) return renderScreen(ctx, '⛔ Отказано', keyboards.mainMenuKeyboard(isAdmin(ctx)));
-  await renderScreen(ctx, await getAdminPanelText(ctx.from.username), keyboards.adminPanelKeyboard());
+  if (!isAdmin(ctx)) return replyWithKeyboard(ctx, '⛔ Отказано');
+  await replaceInterface(ctx, await getAdminPanelText(ctx.from.username), keyboards.adminPanelKeyboard());
+});
+
+bot.action('admin_panel_back', async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔ Отказано');
+  await ctx.answerCbQuery();
+  try { await ctx.deleteMessage(); } catch (e) {}
+  await replyWithKeyboard(ctx, await getAdminPanelText(ctx.from.username), keyboards.adminPanelKeyboard());
 });
 
 bot.hears('📝 Ожидают проверки', async (ctx) => {
@@ -30,65 +74,57 @@ bot.hears('📝 Ожидают проверки', async (ctx) => {
   const pending = await AuctionDraft.find({ status: 'pending_review' }).sort({ createdAt: -1 }).limit(10);
   if (!pending.length) {
     const text = removed > 0 ? `Нет аукционов на проверке.\n🧹 Удалено: ${removed}` : 'Нет аукционов на проверке.';
-    return renderScreen(ctx, text, keyboards.adminPanelKeyboard());
+    return replaceInterface(ctx, text, keyboards.adminPanelKeyboard());
   }
-  let text = `📝 <b>На проверке:</b> ${pending.length}\n`;
-  if (removed > 0) text += `🧹 Удалено: ${removed}\n`;
-  text += '\n';
-  pending.forEach((d, i) => {
-    const cat = d.category === 'horse' ? '🐴' : d.category === 'accessory' ? '💍' : '🧪';
-    text += `${i + 1}. ${cat} ${esc(d.data?.species || d.data?.name || 'Без названия')}\n👤 ${d.userId}\n\n`;
-  });
-  text += 'Откройте нужный черновик в админ-чате для модерации.';
-  await renderScreen(ctx, text, keyboards.adminPanelKeyboard());
+  let header = `📝 <b>На проверке:</b> ${pending.length}\n`;
+  if (removed > 0) header += `🧹 Удалено: ${removed}\n`;
+  header += '\n';
+  await ctx.reply(header, { parse_mode: 'HTML' });
+
+  for (const d of pending) {
+    const u = await User.findOne({ telegramId: d.userId });
+    const cat = d.category === 'horse' ? '🐴 Лошадь' : d.category === 'accessory' ? '💍 Аксессуар' : '🧪 Зелье';
+    const name = d.data?.species || d.data?.name || 'Без названия';
+    const text =
+      `🆔 #${d._id.toString().slice(-6)} | ${cat}\n` +
+      `📦 ${name}\n` +
+      `👤 @${u?.username || 'нет'} | ${d.userId}\n` +
+      `📅 ${moment(d.createdAt).format('DD.MM.YYYY HH:mm')}`;
+    const kb = Markup.inlineKeyboard([
+      [Markup.button.callback('✅ Одобрить', `admin_approve_${d._id}`), Markup.button.callback('❌ Отклонить', `admin_reject_${d._id}`)],
+      [Markup.button.callback('📋 Параметры', `admin_check_params_${d._id}`)],
+      [Markup.button.callback('✏️ На доработку', `admin_revision_${d._id}`)]
+    ]);
+    try { await ctx.telegram.sendMessage(ctx.chat.id, text, kb); } catch (e) {}
+  }
 });
 
 bot.hears('🟢 Активные аукционы', async (ctx) => {
   if (!isAdmin(ctx)) return;
-  await renderActive(ctx, 0);
+  await renderActiveAuctionsPage(ctx, 0);
 });
-
-async function renderActive(ctx, page) {
-  const total = await Auction.countDocuments({ status: 'active' });
-  if (!total) return renderScreen(ctx, 'Нет активных.', keyboards.adminPanelKeyboard());
-  const maxPage = Math.max(0, Math.ceil(total / ACTIVE_PAGE_SIZE) - 1);
-  const safePage = Math.min(Math.max(0, page), maxPage);
-  const active = await Auction.find({ status: 'active' }).sort({ createdAt: -1 }).skip(safePage * ACTIVE_PAGE_SIZE).limit(ACTIVE_PAGE_SIZE);
-  let msg = `<b>🟢 Активные</b> (стр. ${safePage + 1}/${maxPage + 1})\n\n`;
-  for (const a of active) {
-    const seller = await User.findOne({ telegramId: a.userId });
-    const sellerInfo = seller?.username ? `@${esc(seller.username)}` : `ID ${a.userId}`;
-    msg += `📦 <b>${esc(a.data?.name || a.data?.species || 'Аукцион')}</b>\n👤 ${sellerInfo}\n💰 ${esc(a.currentBidDisplay || a.currentBid || a.data?.startPrice || '0')} ${esc(a.data?.currency || '')}\n🏆 ${a.currentLeader ? (a.currentLeader.username ? '@' + esc(a.currentLeader.username) : 'ID ' + a.currentLeader.userId) : 'нет ставок'}\n📅 ${moment(a.endDate).format('DD.MM.YYYY HH:mm')}\n\n`;
-  }
-  await renderScreen(ctx, msg, Markup.keyboard([['◀️ Пред.', 'След. ▶️'], ['🔄 Обновить'], ['◀️ Назад']]).resize());
-  ctx.session.adminActivePage = safePage;
-}
-
-bot.hears('◀️ Пред.', async (ctx) => { if (!isAdmin(ctx)) return; if (ctx.session?.adminActivePage > 0) await renderActive(ctx, ctx.session.adminActivePage - 1); });
-bot.hears('След. ▶️', async (ctx) => { if (!isAdmin(ctx)) return; await renderActive(ctx, (ctx.session?.adminActivePage || 0) + 1); });
-bot.hears('🔄 Обновить', async (ctx) => { if (!isAdmin(ctx)) return; if (ctx.session?.adminActivePage !== undefined) await renderActive(ctx, ctx.session.adminActivePage); });
 
 bot.hears('🚫 Заблокированные', async (ctx) => {
   if (!isAdmin(ctx)) return;
   const banned = await User.find({ isAuctionBanned: true }).limit(30);
-  if (!banned.length) return renderScreen(ctx, 'Нет заблокированных.', keyboards.adminPanelKeyboard());
+  if (!banned.length) return replaceInterface(ctx, 'Нет заблокированных.', keyboards.adminPanelKeyboard());
   let msg = `🚫 <b>Заблокированные:</b> ${banned.length}\n\n`;
   banned.forEach((u, i) => {
     msg += `${i + 1}. @${u.username || 'нет'} | ${u.telegramId}\nПричина: ${u.auctionBanReason || 'не указана'}\nДо: ${u.auctionBanUntil ? moment(u.auctionBanUntil).format('DD.MM.YYYY HH:mm') : 'навсегда'}\n\n`;
   });
-  await renderScreen(ctx, msg, keyboards.adminPanelKeyboard());
+  await replaceInterface(ctx, msg, { parse_mode: 'Markdown', ...keyboards.adminPanelKeyboard() });
 });
 
 bot.hears('📋 Логи модерации', async (ctx) => {
   if (!isAdmin(ctx)) return;
   const logs = await ModerationLog.find().sort({ createdAt: -1 }).limit(20);
-  if (!logs.length) return renderScreen(ctx, 'Нет логов.', keyboards.adminPanelKeyboard());
+  if (!logs.length) return replaceInterface(ctx, 'Нет логов.', keyboards.adminPanelKeyboard());
   let msg = '<b>📋 Последние действия:</b>\n\n';
   for (const l of logs) {
     const admin = await User.findOne({ telegramId: l.adminId });
     msg += `👮 @${admin?.username || l.adminId}\n🔧 ${l.action}\n${l.targetUserId ? `🎯 ${l.targetUserId}\n` : ''}${l.reason ? `📝 ${l.reason}\n` : ''}📅 ${moment(l.createdAt).format('DD.MM.YYYY HH:mm')}\n\n`;
   }
-  await renderScreen(ctx, msg, keyboards.adminPanelKeyboard());
+  await replaceInterface(ctx, msg, { parse_mode: 'Markdown', ...keyboards.adminPanelKeyboard() });
 });
 
 bot.hears('⚠️ Варн', async (ctx) => { if (!isAdmin(ctx)) return; ctx.session.adminWarnMode = true; await ctx.reply('⚠️ Введите: <code>ID причина</code>', { parse_mode: 'HTML', reply_markup: { force_reply: true } }); });
@@ -111,7 +147,7 @@ bot.on('text', async (ctx, next) => {
       const pointsService = require('../../services/points.service');
       if (mode === 'add') await pointsService.addPoints(uid, amount, reason);
       else await pointsService.removePoints(uid, amount, reason);
-      await renderScreen(ctx, `✅ Готово. Пользователь ${uid}, ${mode === 'add' ? '+' : '−'}${Math.abs(amount)} баллов.`, keyboards.adminPanelKeyboard());
+      await replyWithKeyboard(ctx, `✅ Готово. Пользователь ${uid}, ${mode === 'add' ? '+' : '−'}${Math.abs(amount)} баллов.`, keyboards.adminPanelKeyboard());
       return;
     }
     if (isWarn) {
@@ -121,7 +157,7 @@ bot.on('text', async (ctx, next) => {
       if (!uid) return ctx.reply('❌ Формат: ID причина');
       const warningsService = require('../../services/warnings.service');
       const r = await warningsService.addWarning(uid, ctx.from.id, reason);
-      await renderScreen(ctx, `✅ Варн выдан ${uid}. Активных: ${r.activeCount}${r.autoBanned ? '\n🚫 Автобан на месяц' : ''}`, keyboards.adminPanelKeyboard());
+      await replyWithKeyboard(ctx, `✅ Варн выдан ${uid}. Активных: ${r.activeCount}${r.autoBanned ? '\n🚫 Автобан на месяц' : ''}`, keyboards.adminPanelKeyboard());
       try { await ctx.telegram.sendMessage(uid, `⚠️ Вам выдан варн.\nПричина: ${reason || 'не указана'}\nСрок: 3 недели.`); } catch (e) {}
       return;
     }

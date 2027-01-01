@@ -59,25 +59,6 @@ const mainMenuKeyboard = (isAdmin = false) => {
   return Markup.keyboard(buttons).resize();
 };
 
-// ✅ Профиль — отдельная reply-клавиатура
-const profileKeyboard = () => Markup.keyboard([
-  ['⚠️ Варны', '🛒 Магазин'],
-  ['◀️ Назад']
-]).resize();
-
-// ✅ Варны — отдельная reply-клавиатура
-const warningsKeyboard = () => Markup.keyboard([
-  ['◀️ Назад']
-]).resize();
-
-// ✅ Магазин — отдельная reply-клавиатура
-const shopKeyboard = () => Markup.keyboard([
-  ['✏️ Купить дни'],
-  ['◀️ Назад']
-]).resize();
-
-// ✅ КК — уже есть kkMainKeyboard в keyboards/kk.js
-
 function adminModerationKeyboard(draftId) {
   return Markup.inlineKeyboard([
     [Markup.button.callback('✅ Одобрить', `admin_approve_${draftId}`), Markup.button.callback('❌ Отклонить', `admin_reject_${draftId}`)],
@@ -100,9 +81,6 @@ function botSettingsKeyboard(settings) {
 
 module.exports = {
   mainMenuKeyboard,
-  profileKeyboard,
-  warningsKeyboard,
-  shopKeyboard,
   categoryKeyboard,
   yesNoKeyboard,
   genderKeyboard,
