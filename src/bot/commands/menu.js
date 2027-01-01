@@ -5,7 +5,7 @@ const User = require('../../db/models/User');
 const moment = require('moment');
 const config = require('../../config');
 const { Markup } = require('telegraf');
-const { lastBotMsgId, isAdmin, replyWithKeyboard, requireUsername, sendInlineKeepingKeyboard } = require('./_utils');
+const { lastBotMsgId, isAdmin, replyWithKeyboard, requireUsername } = require('./_utils');
 
 bot.hears('🛒 Создать аукцион', async (ctx) => {
   if (!(await requireUsername(ctx))) return;
@@ -32,23 +32,19 @@ async function buildProfileText(u) {
     `📌 Закрепы: <b>${u.pinDays || 0} дн.</b>`;
 }
 
-async function profileKeyboard() {
-  return Markup.inlineKeyboard([
-    [Markup.button.callback('⚠️ Варны', 'profile_warnings')],
-    [Markup.button.callback('🛒 Магазин', 'profile_shop')]
-  ]);
-}
-
-// При входе в профиль: сообщение с текстом + inline-кнопки, и обязательно reply-клавиатура
-// (mainMenuKeyboard) отдельным сообщением, чтобы она не пропала.
+// Профиль: отправляем сообщение с inline-кнопками.
+// Reply-клавиатура остаётся активной, потому что мы НЕ удаляем сообщение с ней.
 bot.hears('👤 Профиль', async (ctx) => {
   try {
     const u = await auctionService.findOrCreateUser(ctx.from.id, ctx.from);
     const text = await buildProfileText(u);
-    const kb = await profileKeyboard();
-
-    await ctx.reply(text, { parse_mode: 'HTML', ...kb });
-    await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
+    await ctx.reply(text, {
+      parse_mode: 'HTML',
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('⚠️ Варны', 'profile_warnings')],
+        [Markup.button.callback('🛒 Магазин', 'profile_shop')]
+      ])
+    });
   } catch (e) { await replyWithKeyboard(ctx, 'Ошибка.'); }
 });
 
@@ -77,7 +73,6 @@ bot.action('profile_warnings', async (ctx) => {
     parse_mode: 'HTML',
     ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'profile_back')]])
   });
-  await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
 });
 
 bot.action('profile_back', async (ctx) => {
@@ -85,9 +80,13 @@ bot.action('profile_back', async (ctx) => {
   try { await ctx.deleteMessage(); } catch (e) {}
   const u = await auctionService.findOrCreateUser(ctx.from.id, ctx.from);
   const text = await buildProfileText(u);
-  const kb = await profileKeyboard();
-  await ctx.reply(text, { parse_mode: 'HTML', ...kb });
-  await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
+  await ctx.reply(text, {
+    parse_mode: 'HTML',
+    ...Markup.inlineKeyboard([
+      [Markup.button.callback('⚠️ Варны', 'profile_warnings')],
+      [Markup.button.callback('🛒 Магазин', 'profile_shop')]
+    ])
+  });
 });
 
 bot.action('profile_shop', async (ctx) => {
@@ -115,7 +114,6 @@ bot.action('profile_shop', async (ctx) => {
   buttons.push([Markup.button.callback('◀️ Назад', 'profile_back')]);
 
   await ctx.reply(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard(buttons) });
-  await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
 });
 
 bot.action(/^shop_buy_(\d+)$/, async (ctx) => {
@@ -128,10 +126,8 @@ bot.action(/^shop_buy_(\d+)$/, async (ctx) => {
       `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`,
       { parse_mode: 'HTML', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) }
     );
-    await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
   } catch (e) {
     await ctx.reply('❌ ' + e.message);
-    await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
   }
 });
 
@@ -161,10 +157,8 @@ bot.on('text', async (ctx, next) => {
       `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`,
       { parse_mode: 'HTML', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) }
     );
-    await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
   } catch (e) {
     await ctx.reply('❌ ' + e.message);
-    await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
   }
 });
 
@@ -174,7 +168,6 @@ bot.hears('🔔 Настройки уведомлений', async (ctx) => {
     const status = u?.notificationsEnabled ? 'включены' : 'выключены';
     const msg = await ctx.reply(`🔔 *Настройки*\n\nТекущий статус: ${status}\n\nВыберите действие:`, { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('✅ Включить', 'notify_on')], [Markup.button.callback('❌ Выключить', 'notify_off')], [Markup.button.callback('❌ Закрыть', 'close_notify')]]) });
     lastBotMsgId.set(ctx.from.id, msg.message_id);
-    await replyWithKeyboard(ctx, '📋 Главное меню', keyboards.mainMenuKeyboard(isAdmin(ctx)));
   } catch (e) { await replyWithKeyboard(ctx, 'Ошибка.'); }
 });
 

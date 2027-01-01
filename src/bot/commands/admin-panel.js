@@ -75,9 +75,6 @@ async function renderActiveAuctionsPage(ctx, page = 0) {
 
   const m = await ctx.reply(msg, { parse_mode: 'HTML', disable_web_page_preview: true, ...kb });
   lastBotMsgId.set(ctx.from.id, m.message_id);
-
-  // ✅ Возвращаем reply-клавиатуру админа, если её нет
-  await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
 }
 
 // ============ АДМИН-ПАНЕЛЬ ============
@@ -118,7 +115,7 @@ bot.hears('📝 Ожидают проверки', async (ctx) => {
   let header = `📝 *На проверке:* ${pending.length}\n`;
   if (removed > 0) header += `🧹 Удалено черновиков забаненных: ${removed}\n`;
   header += '\n';
-  await replyWithKeyboard(ctx, header, keyboards.adminPanelKeyboard());
+  await ctx.reply(header, { parse_mode: 'Markdown' });
 
   for (const d of pending) {
     const u = await User.findOne({ telegramId: d.userId });
@@ -141,8 +138,6 @@ bot.hears('📝 Ожидают проверки', async (ctx) => {
 
     try { await ctx.telegram.sendMessage(ctx.chat.id, text, kb); } catch (e) {}
   }
-
-  await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
 });
 
 // ============ АКТИВНЫЕ АУКЦИОНЫ ============
@@ -182,7 +177,6 @@ bot.hears('🚫 Заблокированные', async (ctx) => {
 
   const m = await ctx.reply(msg, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
   lastBotMsgId.set(ctx.from.id, m.message_id);
-  await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
 });
 
 bot.action(/^unban_(\d+)$/, async (ctx) => {
@@ -237,7 +231,7 @@ bot.hears('📋 Логи модерации', async (ctx) => {
   await replyWithKeyboard(ctx, msg, { parse_mode: 'Markdown', ...keyboards.adminPanelKeyboard() });
 });
 
-// ============ АДМИН-ИНСТРУМЕНТЫ: ВАРН / БАЛЛЫ ============
+// ============ АДМИН-ИНСТРУМЕНТЫ ============
 bot.hears('⚠️ Варн', async (ctx) => {
   if (!isAdmin(ctx)) return;
   ctx.session.adminWarnMode = true;
@@ -297,7 +291,6 @@ bot.on('text', async (ctx, next) => {
       } catch (e) {}
 
       await ctx.reply(`✅ Готово. Пользователь ${uid}, ${mode === 'add' ? '+' : '−'}${Math.abs(amount)} баллов.`);
-      await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
       return;
     }
 
@@ -329,12 +322,10 @@ bot.on('text', async (ctx, next) => {
         );
       } catch (e) {}
 
-      await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
       return;
     }
   } catch (e) {
     await ctx.reply('❌ ' + e.message);
-    await replyWithKeyboard(ctx, '📋 Админ-меню', keyboards.adminPanelKeyboard());
   }
 });
 
