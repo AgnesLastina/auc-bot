@@ -5,9 +5,10 @@ const User = require('../../db/models/User');
 const moment = require('moment');
 const config = require('../../config');
 const { Markup } = require('telegraf');
-const { lastBotMsgId, isAdmin, replyWithKeyboard } = require('./_utils');
+const { lastBotMsgId, isAdmin, replyWithKeyboard, requireUsername } = require('./_utils');
 
 bot.hears('🛒 Создать аукцион', async (ctx) => {
+  if (!(await requireUsername(ctx))) return;
   try { await require('../handlers/drafts').showDraftsList(ctx, ctx.from.id); } catch (e) { await ctx.reply('❌ Ошибка. Попробуйте позже.'); }
 });
 

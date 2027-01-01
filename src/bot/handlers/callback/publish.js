@@ -8,12 +8,12 @@ const config = require('../../../config');
 const { validateRequiredFields, formatMissingFields } = require('../../../utils/helpers');
 const { sendToAdminChat } = require('./admin-send');
 const { showAuctionTemplate } = require('./template');
+const { requireUsername } = require('../../commands/_utils');
 
 const safeDeleteCurrentMessage = async (ctx) => {
   try { await ctx.deleteMessage(); } catch (e) {}
 };
 
-// ✅ Гарантируем, что paramPhotos/mainPhoto в d.data — массивы/строки
 function normalizePhotos(d) {
   const data = { ...(d.data || {}) };
   if (!Array.isArray(data.paramPhotos)) {
@@ -28,6 +28,8 @@ function normalizePhotos(d) {
 
 bot.action('action_publish', async (ctx) => {
   await ctx.answerCbQuery();
+  if (!(await requireUsername(ctx))) return;
+
   const s = stateManager.getState(ctx);
   if (!s?.draftId) { await ctx.reply('❌ Черновик не найден'); stateManager.clearState(ctx); return; }
   let d = await AuctionDraft.findById(s.draftId);

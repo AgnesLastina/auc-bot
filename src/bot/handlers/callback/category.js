@@ -9,6 +9,7 @@ const User = require('../../../db/models/User');
 const moment = require('moment');
 const { Markup } = require('telegraf');
 const { showAuctionTemplate } = require('./template');
+const { requireUsername } = require('../../commands/_utils');
 
 const safeDeleteCurrentMessage = async (ctx) => {
   try { await ctx.deleteMessage(); } catch (e) {}
@@ -33,11 +34,12 @@ async function showFillMethodChoice(ctx, draftId, category) {
   stateManager.addTempMessage(ctx, msg.message_id);
 }
 
-// ✅ НЕ создаём черновик при выборе категории — только сохраняем category в state
 bot.action(/^category_(horse|accessory|potion)$/, async (ctx) => {
   const category = ctx.match[1];
   const userId = ctx.from.id;
   await ctx.answerCbQuery();
+
+  if (!(await requireUsername(ctx))) return;
 
   const user = await User.findOne({ telegramId: userId });
   if (user?.isAuctionBanned) {
@@ -61,7 +63,6 @@ bot.action(/^category_(horse|accessory|potion)$/, async (ctx) => {
   await showFillMethodChoice(ctx, null, category);
 });
 
-// ✅ Выбор шаблона из экрана "Как заполнить?"
 bot.action(/^category_templates_([^_]+)_(.+)$/, async (ctx) => {
   const category = ctx.match[1];
   const idPart = ctx.match[2];
@@ -132,10 +133,11 @@ bot.action(/^delete_draft_(.+)$/, async (ctx) => {
   await ctx.editMessageText('Выберите категорию:', keyboards.categoryKeyboard());
 });
 
-// ✅ Создаём черновик только тут
 bot.action(/^fill_manual_(.+)$/, async (ctx) => {
   const idPart = ctx.match[1];
   await ctx.answerCbQuery();
+
+  if (!(await requireUsername(ctx))) return;
 
   let draft;
   if (idPart === 'new') {
@@ -152,10 +154,11 @@ bot.action(/^fill_manual_(.+)$/, async (ctx) => {
   await showAuctionTemplate(ctx, draft.category, draft, ctx.from.id);
 });
 
-// ✅ Создаём черновик только тут
 bot.action(/^fill_ocr_(.+)$/, async (ctx) => {
   const idPart = ctx.match[1];
   await ctx.answerCbQuery();
+
+  if (!(await requireUsername(ctx))) return;
 
   let draft;
   if (idPart === 'new') {

@@ -26,4 +26,20 @@ async function getAdminPanelText(username) {
   return `👑 Админ-панель\n\nДобро пожаловать, @${username || 'админ'}!\n\n📊 Статистика:\n📝 Ожидают проверки: ${pendingDrafts}\n🟢 Активных аукционов: ${activeAuctions}\n🚫 Заблокированных: ${bannedUsers}\n\nИспользуйте кнопки ниже:`;
 }
 
-module.exports = { lastBotMsgId, isAdmin, replyWithKeyboard, getAdminPanelText };
+// ✅ Проверка наличия username. Возвращает true, если можно продолжать.
+async function requireUsername(ctx) {
+  const username = ctx.from?.username;
+  if (username && String(username).trim().length > 0) return true;
+  try {
+    await ctx.reply(
+      '⚠️ *Требуется @username!*\n\n' +
+      'Чтобы создавать аукционы и заказы, установите имя пользователя (username) в настройках Telegram:\n' +
+      'Настройки → Имя пользователя (Username) → указать.\n\n' +
+      'После этого нажмите кнопку ещё раз.',
+      { parse_mode: 'Markdown' }
+    );
+  } catch (e) {}
+  return false;
+}
+
+module.exports = { lastBotMsgId, isAdmin, replyWithKeyboard, getAdminPanelText, requireUsername };

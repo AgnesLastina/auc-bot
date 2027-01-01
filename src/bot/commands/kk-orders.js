@@ -4,7 +4,7 @@ const kkOrderService = require('../../services/kk-order.service');
 const keyboards = require('../keyboards/main');
 const kkKb = require('../keyboards/kk');
 const config = require('../../config');
-const { lastBotMsgId, isAdmin, replyWithKeyboard } = require('./_utils');
+const { lastBotMsgId, isAdmin, replyWithKeyboard, requireUsername } = require('./_utils');
 
 const PAGE_SIZE = 5;
 
@@ -19,6 +19,7 @@ function fmtOrder(o, idx) {
 
 // ============ ВХОД ============
 bot.hears('🐎 КК кони', async (ctx) => {
+  if (!(await requireUsername(ctx))) return;
   const uid = ctx.from.id;
   const prev = lastBotMsgId.get(uid);
   if (prev) try { await ctx.telegram.deleteMessage(ctx.chat.id, prev); } catch (e) {}
@@ -41,6 +42,7 @@ bot.hears('◀️ Назад', async (ctx) => {
 
 // ============ КУПИТЬ ============
 bot.hears('🛒 Купить', async (ctx) => {
+  if (!(await requireUsername(ctx))) return;
   const uid = ctx.from.id;
   ctx.session.kkDraft = { percent: null, quantity: null };
   ctx.session.kkScreen = 'buy';
@@ -117,6 +119,7 @@ async function renderBuyForm(ctx) {
 }
 
 bot.action('kk_publish', async (ctx) => {
+  if (!(await requireUsername(ctx))) return ctx.answerCbQuery();
   await ctx.answerCbQuery();
   const d = ctx.session?.kkDraft;
   if (!d || !d.percent || !d.quantity) {
@@ -161,7 +164,6 @@ async function renderSellList(ctx, page = 0) {
   ctx.session.kkSellMap = map;
   ctx.session.kkSellPage = safePage;
 
-  // ✅ Кнопки с нумерацией (без ID)
   items.forEach((o, i) => {
     const globalIdx = safePage * PAGE_SIZE + i + 1;
     buttons.push([Markup.button.callback(`🙋 Отозваться #${globalIdx}`, `kk_respond_${globalIdx}`)]);
@@ -190,6 +192,7 @@ async function renderSellList(ctx, page = 0) {
 }
 
 bot.hears('💰 Продать', async (ctx) => {
+  if (!(await requireUsername(ctx))) return;
   ctx.session.kkScreen = 'sell';
   await renderSellList(ctx, 0);
 });
@@ -234,7 +237,6 @@ async function safeSend(targetCtx, chatId, text, rows) {
 async function sendRespondMessage(ctx, order, responderId, responderUsername) {
   const responderWho = responderUsername ? `@${esc(responderUsername)}` : `ID ${responderId}`;
 
-  // 1. Уведомление заказчику
   try {
     const customerText =
       `🙋 <b>На ваш заказ отозвались!</b>\n\n` +
@@ -250,7 +252,6 @@ async function sendRespondMessage(ctx, order, responderId, responderUsername) {
     console.error('notify customer error:', e.message);
   }
 
-  // 2. Сообщение отозвавшемуся
   const who = order.username ? `@${esc(order.username)}` : `ID ${order.userId}`;
   const baseText =
     `✅ <b>Вы отозвались на заказ</b>\n\n` +
@@ -332,7 +333,6 @@ async function renderMyOrders(ctx, page = 0) {
   ctx.session.kkMyMap = map;
   ctx.session.kkMyPage = safePage;
 
-  // ✅ Кнопки с нумерацией (без ID)
   items.forEach((o, i) => {
     const globalIdx = safePage * PAGE_SIZE + i + 1;
     buttons.push([Markup.button.callback(`❌ Отменить #${globalIdx}`, `kk_my_cancel_${globalIdx}`)]);
@@ -361,6 +361,7 @@ async function renderMyOrders(ctx, page = 0) {
 }
 
 bot.hears('📋 Мои заказы', async (ctx) => {
+  if (!(await requireUsername(ctx))) return;
   ctx.session.kkScreen = 'my';
   await renderMyOrders(ctx, 0);
 });
