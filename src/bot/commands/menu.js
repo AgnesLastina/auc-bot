@@ -5,27 +5,19 @@ const User = require('../../db/models/User');
 const moment = require('moment');
 const config = require('../../config');
 const { Markup } = require('telegraf');
-const { isAdmin, replaceInterface, replyWithKeyboard, clearUiMessages, requireUsername, sendUiInline } = require('./_utils');
+const { isAdmin, escapeHtml, replaceInterface, sendScreen, requireUsername } = require('./_utils');
 
-bot.hears('🛒 Создать аукцион', async (ctx) => {
-  if (!(await requireUsername(ctx))) return;
-  try {
-    await clearUiMessages(ctx);
-    await require('../handlers/drafts').showDraftsList(ctx, ctx.from.id);
-  } catch (e) { await ctx.reply('❌ Ошибка. Попробуйте позже.'); }
-});
-
-// ============ ПРОФИЛЬ ============
 async function buildProfileText(u) {
   const now = new Date();
   const activeWarnings = (u.warnings || []).filter(w => new Date(w.expiresAt) > now).length;
   const banInfo = u.isAuctionBanned && u.auctionBanUntil
     ? `\n⏰ Разбан: ${moment(u.auctionBanUntil).format('DD.MM.YYYY HH:mm')}`
     : '';
-  return `<b>👤 Профиль</b>\n\n` +
+  return (
+    `👤 <b>Профиль</b>\n\n` +
     `🆔 ID: <code>${u.telegramId}</code>\n` +
-    `📛 Username: @${u.username || 'не указан'}\n` +
-    `👋 Имя: ${u.firstName || ''} ${u.lastName || ''}\n` +
+    `📛 Username: @${escapeHtml(u.username || 'не указан')}\n` +
+    `👋 Имя: ${escapeHtml((u.firstName || '') + ' ' + (u.lastName || ''))}\n` +
     `📅 Первый запуск: ${moment(u.createdAt).format('DD.MM.YYYY HH:mm')}\n` +
     `🚫 Статус: ${u.isAuctionBanned ? '❌ Заблокирован' : '✅ Активен'}${banInfo}\n\n` +
     `⭐ Баллы: <b>${u.points || 0}</b>\n` +
@@ -33,29 +25,88 @@ async function buildProfileText(u) {
     `❌ Неуспешные продажи: <b>${u.failedSales || 0}</b>\n` +
     `🛍 Успешные покупки: <b>${u.successfulPurchases || 0}</b>\n` +
     `⚠️ Активные варны: <b>${activeWarnings}</b>\n` +
-    `📌 Закрепы: <b>${u.pinDays || 0} дн.</b>`;
+    `📌 Закрепы: <b>${u.pinDays || 0} дн.</b>`
+  );
 }
 
-bot.hears('👤 Профиль', async (ctx) => {
-  try {
-    await clearUiMessages(ctx);
-    const u = await auctionService.findOrCreateUser(ctx.from.id, ctx.from);
-    const text = await buildProfileText(u);
+// Главное меню (входная точка). Сверху приветствие + профиль, под ним inline-кнопки.
+async function renderMainMenu(ctx, u) {
+  const text =
+    `༅༄࿓ <b>Добро пожаловать в LUNALO!</b>\n` +
+    `Используйте команду /start, если кнопки исчезнут!\n\n` +
+    await buildProfileText(u) +
+    `\n\n` +
+    (isAdmin(ctx) ? `👑 Вы администратор — доступна «Админ-панель».` : '');
+  await replaceInterface(ctx, text, { ...keyboards.mainInlineKeyboard(isAdmin(ctx)) });
+}
 
-    await sendUiInline(ctx, text, {
-      parse_mode: 'HTML',
-      ...Markup.inlineKeyboard([
-        [Markup.button.callback('⚠️ Варны', 'profile_warnings')],
-        [Markup.button.callback('🛒 Магазин', 'profile_shop')]
-      ])
-    });
+// Показать профиль отдельным экраном (по кнопке «Профиль»/«В главное меню»)
+async function renderProfile(ctx) {
+  const u = await auctionService.findOrCreateUser(ctx.from.id, ctx.from);
+  const text = await buildProfileText(u);
+  await replaceInterface(ctx, text, { ...keyboards.profileInlineKeyboard() });
+}
 
-    // Клавиатура остаётся активной, т.к. мы шлём её отдельным сообщением? 
-    // Нет — при inline-кнопках её не видно в самом сообщении, но нижняя клавиатура остаётся
-    // от предыдущего экрана, если мы не сбросили её.
-  } catch (e) { await replyWithKeyboard(ctx, 'Ошибка.'); }
+// ============ NAV CALLBACKS ============
+bot.action('nav_main', async (ctx) => {
+  await ctx.answerCbQuery();
+  const u = await auctionService.findOrCreateUser(ctx.from.id, ctx.from);
+  await renderMainMenu(ctx, u);
 });
 
+bot.action('nav_profile', async (ctx) => { await ctx.answerCbQuery(); await renderProfile(ctx); });
+
+bot.action('nav_create_auction', async (ctx) => {
+  await ctx.answerCbQuery();
+  if (!(await requireUsername(ctx))) return;
+  try { await require('../handlers/drafts').showDraftsList(ctx, ctx.from.id); } catch (e) { await ctx.reply('❌ Ошибка. Попробуйте позже.'); }
+});
+
+bot.action('nav_my_auctions', async (ctx) => { await ctx.answerCbQuery(); await require('./my-auctions').showMyAuctions(ctx); });
+bot.action('nav_participations', async (ctx) => { await ctx.answerCbQuery(); await require('./my-auctions').showParticipations(ctx); });
+bot.action('nav_kk', async (ctx) => { await ctx.answerCbQuery(); await require('./kk-orders').showKkMain(ctx); });
+bot.action('nav_admin', async (ctx) => {
+  await ctx.answerCbQuery();
+  if (!isAdmin(ctx)) return ctx.reply('⛔ Отказано');
+  const { getAdminPanelText } = require('./_utils');
+  await replaceInterface(ctx, await getAdminPanelText(ctx.from.username), { ...keyboards.adminPanelInlineKeyboard() });
+});
+
+// ============ НАСТРОЙКИ УВЕДОМЛЕНИЙ ============
+bot.action('nav_notify', async (ctx) => {
+  await ctx.answerCbQuery();
+  const u = await User.findOne({ telegramId: ctx.from.id });
+  const enabled = !!u?.notificationsEnabled;
+  await replaceInterface(
+    ctx,
+    `🔔 <b>Настройки уведомлений</b>\n\nТекущий статус: <b>${enabled ? 'включены' : 'выключены'}</b>`,
+    { ...keyboards.notifyInlineKeyboard(enabled) }
+  );
+});
+
+bot.action('notify_on', async (ctx) => {
+  await ctx.answerCbQuery();
+  await User.updateOne({ telegramId: ctx.from.id }, { notificationsEnabled: true });
+  await replaceInterface(ctx, `🔔 Уведомления <b>включены</b>`, { ...keyboards.notifyInlineKeyboard(true) });
+});
+
+bot.action('notify_off', async (ctx) => {
+  await ctx.answerCbQuery();
+  await User.updateOne({ telegramId: ctx.from.id }, { notificationsEnabled: false });
+  await replaceInterface(ctx, `🔕 Уведомления <b>выключены</b>`, { ...keyboards.notifyInlineKeyboard(false) });
+});
+
+// ============ ПОДДЕРЖКА ============
+bot.action('nav_support', async (ctx) => {
+  await ctx.answerCbQuery();
+  await replaceInterface(
+    ctx,
+    `🆘 <b>Поддержка</b>\n\nПо вопросам пишите: t.me/HL_auctions?direct\n\nОпишите ситуацию и приложите ID аукциона.`,
+    { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В главное меню', 'nav_main')]]) }
+  );
+});
+
+// ============ ВАРНЫ / МАГАЗИН (под профилем) ============
 bot.action('profile_warnings', async (ctx) => {
   await ctx.answerCbQuery();
   const u = await User.findOne({ telegramId: ctx.from.id });
@@ -68,31 +119,14 @@ bot.action('profile_warnings', async (ctx) => {
   let text = `<b>⚠️ Варны</b>\n\nАктивные: ${active.length}\n\n`;
   if (active.length === 0) text += 'Активных варнов нет.';
   active.forEach((w, i) => {
-    text += `${i + 1}. ${w.reason || 'без причины'}\n   Выдан: ${moment(w.createdAt).format('DD.MM.YYYY')}\n   Истекает: ${moment(w.expiresAt).format('DD.MM.YYYY')}\n\n`;
+    text += `${i + 1}. ${escapeHtml(w.reason || 'без причины')}\n   Выдан: ${moment(w.createdAt).format('DD.MM.YYYY')}\n   Истекает: ${moment(w.expiresAt).format('DD.MM.YYYY')}\n\n`;
   });
   if (expired.length > 0) {
     text += `\nИстория (истёкшие): ${expired.length}\n`;
-    expired.slice(-5).forEach((w) => { text += `• ${w.reason || 'без причины'} — истёк ${moment(w.expiresAt).format('DD.MM.YYYY')}\n`; });
+    expired.slice(-5).forEach((w) => { text += `• ${escapeHtml(w.reason || 'без причины')} — истёк ${moment(w.expiresAt).format('DD.MM.YYYY')}\n`; });
   }
 
-  await ctx.reply(text, {
-    parse_mode: 'HTML',
-    ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'profile_back')]])
-  });
-});
-
-bot.action('profile_back', async (ctx) => {
-  await ctx.answerCbQuery();
-  try { await ctx.deleteMessage(); } catch (e) {}
-  const u = await auctionService.findOrCreateUser(ctx.from.id, ctx.from);
-  const text = await buildProfileText(u);
-  await ctx.reply(text, {
-    parse_mode: 'HTML',
-    ...Markup.inlineKeyboard([
-      [Markup.button.callback('⚠️ Варны', 'profile_warnings')],
-      [Markup.button.callback('🛒 Магазин', 'profile_shop')]
-    ])
-  });
+  await replaceInterface(ctx, text, { ...keyboards.warningsInlineKeyboard() });
 });
 
 bot.action('profile_shop', async (ctx) => {
@@ -103,12 +137,13 @@ bot.action('profile_shop', async (ctx) => {
   const price = await pinService.getPinPrice();
   const canBuy = Math.floor((u.points || 0) / price);
 
-  const text = `<b>🛒 Магазин</b>\n\n` +
+  const text =
+    `<b>🛒 Магазин</b>\n\n` +
     `💰 Баллы: <b>${u.points || 0}</b>\n` +
     `📌 Цена закрепа: <b>${price}</b> баллов / 1 день\n` +
     `📦 В наличии закрепов: <b>${u.pinDays || 0} дн.</b>\n` +
     `🛍 Можно купить: <b>${canBuy} дн.</b>\n\n` +
-    `Введите количество дней для покупки (или нажмите кнопку).`;
+    `Введите количество дней для покупки.`;
 
   const buttons = [];
   if (canBuy > 0) {
@@ -116,9 +151,9 @@ bot.action('profile_shop', async (ctx) => {
     buttons.push([Markup.button.callback(`Купить ${canBuy} дн. (${canBuy * price})`, `shop_buy_${canBuy}`)]);
   }
   buttons.push([Markup.button.callback('✏️ Ввести количество', 'shop_buy_manual')]);
-  buttons.push([Markup.button.callback('◀️ Назад', 'profile_back')]);
+  buttons.push([Markup.button.callback('◀️ Назад', 'nav_profile')]);
 
-  await ctx.reply(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard(buttons) });
+  await replaceInterface(ctx, text, { ...Markup.inlineKeyboard(buttons) });
 });
 
 bot.action(/^shop_buy_(\d+)$/, async (ctx) => {
@@ -127,9 +162,10 @@ bot.action(/^shop_buy_(\d+)$/, async (ctx) => {
   const pinService = require('../../services/pin.service');
   try {
     const r = await pinService.buyPins(ctx.from.id, days);
-    await ctx.reply(
+    await replaceInterface(
+      ctx,
       `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`,
-      { parse_mode: 'HTML', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) }
+      { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) }
     );
   } catch (e) { await ctx.reply('❌ ' + e.message); }
 });
@@ -151,52 +187,12 @@ bot.on('text', async (ctx, next) => {
   const pinService = require('../../services/pin.service');
   try {
     const r = await pinService.buyPins(ctx.from.id, n);
-    await ctx.reply(
+    await replaceInterface(
+      ctx,
       `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`,
-      { parse_mode: 'HTML', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) }
+      { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) }
     );
   } catch (e) { await ctx.reply('❌ ' + e.message); }
 });
 
-// ============ ОСТАЛЬНЫЕ РАЗДЕЛЫ (чистим предыдущие интерфейсы) ============
-bot.hears('🔔 Настройки уведомлений', async (ctx) => {
-  await clearUiMessages(ctx);
-  const u = await User.findOne({ telegramId: ctx.from.id });
-  const status = u?.notificationsEnabled ? 'включены' : 'выключены';
-  await sendUiInline(ctx, `🔔 <b>Настройки</b>\n\nТекущий статус: ${status}\n\nВыберите действие:`, {
-    parse_mode: 'HTML',
-    ...Markup.inlineKeyboard([
-      [Markup.button.callback('✅ Включить', 'notify_on')],
-      [Markup.button.callback('❌ Выключить', 'notify_off')],
-      [Markup.button.callback('❌ Закрыть', 'close_notify')]
-    ])
-  });
-});
-
-bot.action('close_notify', async (ctx) => { await ctx.answerCbQuery(); await replaceInterface(ctx, '📋 <b>Главное меню</b>', keyboards.mainMenuKeyboard(isAdmin(ctx))); });
-bot.action('notify_on', async (ctx) => { await User.updateOne({ telegramId: ctx.from.id }, { notificationsEnabled: true }); await ctx.answerCbQuery('Включено'); await replaceInterface(ctx, '🔔 Уведомления <b>включены</b>', keyboards.mainMenuKeyboard(isAdmin(ctx))); });
-bot.action('notify_off', async (ctx) => { await User.updateOne({ telegramId: ctx.from.id }, { notificationsEnabled: false }); await ctx.answerCbQuery('Выключено'); await replaceInterface(ctx, '🔕 Уведомления <b>выключены</b>', keyboards.mainMenuKeyboard(isAdmin(ctx))); });
-bot.action('back_to_main', async (ctx) => { await ctx.answerCbQuery(); await replaceInterface(ctx, '📋 <b>Главное меню</b>', keyboards.mainMenuKeyboard(isAdmin(ctx))); });
-
-bot.hears('🆘 Поддержка / Спор', async (ctx) => {
-  await clearUiMessages(ctx);
-  await sendUiInline(ctx, `🆘 <b>Поддержка</b>\n\nПо вопросам пишите:\nt.me/HL_auctions?direct\n\nОпишите ситуацию и приложите ID аукциона.`, { parse_mode: 'HTML', ...keyboards.mainMenuKeyboard(isAdmin(ctx)) });
-});
-
-bot.hears('🏆 Рейтинг', async (ctx) => {
-  await clearUiMessages(ctx);
-  const top = await require('../../services/points.service').getTopSellers(10);
-  let msg = '🏆 <b>Топ продавцов:</b>\n\n';
-  top.forEach((u, i) => { msg += `${i+1}. @${u.username || u.telegramId} — ${u.points} баллов (${u.successfulSales || 0} продаж)\n`; });
-  await sendUiInline(ctx, msg, { parse_mode: 'HTML', ...keyboards.mainMenuKeyboard(isAdmin(ctx)) });
-});
-
-bot.hears('💰 Баланс', async (ctx) => {
-  await clearUiMessages(ctx);
-  const bal = await require('../../services/points.service').getBalance(ctx.from.id);
-  await sendUiInline(ctx, `💰 Баланс: <b>${bal}</b> баллов`, { parse_mode: 'HTML', ...keyboards.mainMenuKeyboard(isAdmin(ctx)) });
-});
-
-bot.hears('👤 Обычное меню', async (ctx) => { if (isAdmin(ctx)) await replaceInterface(ctx, 'Переключено:', keyboards.mainMenuKeyboard(true)); });
-
-module.exports = {};
+module.exports = { renderMainMenu, renderProfile };

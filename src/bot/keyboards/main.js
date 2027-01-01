@@ -1,5 +1,45 @@
 const { Markup } = require('telegraf');
 
+// Главное inline-меню (входная точка /start и возвраты)
+const mainInlineKeyboard = (isAdmin = false) => {
+  const rows = [
+    [Markup.button.callback('🛒 Создать аукцион', 'nav_create_auction')],
+    [Markup.button.callback('🐎 КК кони', 'nav_kk')],
+    [Markup.button.callback('📋 Мои аукционы', 'nav_my_auctions'), Markup.button.callback('🎯 Активные участия', 'nav_participations')],
+    [Markup.button.callback('🔔 Настройки уведомлений', 'nav_notify'), Markup.button.callback('🆘 Поддержка / Спор', 'nav_support')]
+  ];
+  if (isAdmin) rows.push([Markup.button.callback('👑 Админ-панель', 'nav_admin')]);
+  return Markup.inlineKeyboard(rows);
+};
+
+// Профиль (под сообщением профиля)
+const profileInlineKeyboard = () => Markup.inlineKeyboard([
+  [Markup.button.callback('⚠️ Варны', 'profile_warnings'), Markup.button.callback('🛒 Магазин', 'profile_shop')],
+  [Markup.button.callback('◀️ В главное меню', 'nav_main')]
+]);
+
+const warningsInlineKeyboard = () => Markup.inlineKeyboard([
+  [Markup.button.callback('◀️ Назад', 'nav_profile')]
+]);
+
+const shopInlineKeyboard = () => Markup.inlineKeyboard([
+  [Markup.button.callback('◀️ Назад', 'nav_profile')]
+]);
+
+const notifyInlineKeyboard = (enabled) => Markup.inlineKeyboard([
+  [Markup.button.callback(enabled ? '❌ Выключить' : '✅ Включить', enabled ? 'notify_off' : 'notify_on')],
+  [Markup.button.callback('◀️ Назад', 'nav_main')]
+]);
+
+const adminPanelInlineKeyboard = () => Markup.inlineKeyboard([
+  [Markup.button.callback('📝 Ожидают проверки', 'admin_pending'), Markup.button.callback('🟢 Активные аукционы', 'admin_active_0')],
+  [Markup.button.callback('🚫 Заблокированные', 'admin_banned'), Markup.button.callback('📋 Логи модерации', 'admin_logs')],
+  [Markup.button.callback('⚠️ Варн', 'admin_warn'), Markup.button.callback('➕ Баллы', 'admin_points_add'), Markup.button.callback('➖ Баллы', 'admin_points_remove')],
+  [Markup.button.callback('⚙️ Настройки бота', 'admin_settings')],
+  [Markup.button.callback('◀️ В главное меню', 'nav_main')]
+]);
+
+// Категории, поля, подтверждения — как были
 const categoryKeyboard = () => Markup.inlineKeyboard([
   [Markup.button.callback('🐴 Лошадь', 'category_horse')],
   [Markup.button.callback('💍 Аксессуар', 'category_accessory')],
@@ -39,26 +79,6 @@ const auctionBidKeyboard = (auctionId, hasBuyout, category = null) => {
   return Markup.inlineKeyboard(buttons);
 };
 
-const adminPanelKeyboard = () => Markup.keyboard([
-  ['📝 Ожидают проверки', '🟢 Активные аукционы'],
-  ['🚫 Заблокированные', '📋 Логи модерации'],
-  ['⚠️ Варн', '➕ Баллы', '➖ Баллы'],
-  ['⚙️ Настройки бота'],
-  ['👤 Обычное меню']
-]).resize();
-
-const mainMenuKeyboard = (isAdmin = false) => {
-  const buttons = [
-    ['🛒 Создать аукцион'],
-    ['🐎 КК кони'],
-    ['📋 Мои аукционы', '🎯 Активные участия'],
-    ['👤 Профиль', '🔔 Настройки уведомлений'],
-    ['🆘 Поддержка / Спор']
-  ];
-  if (isAdmin) buttons.push(['👑 Админ-панель']);
-  return Markup.keyboard(buttons).resize();
-};
-
 function adminModerationKeyboard(draftId) {
   return Markup.inlineKeyboard([
     [Markup.button.callback('✅ Одобрить', `admin_approve_${draftId}`), Markup.button.callback('❌ Отклонить', `admin_reject_${draftId}`)],
@@ -75,18 +95,22 @@ function botSettingsKeyboard(settings) {
     [Markup.button.callback(publishModeLabel, 'settings_toggle_publish')],
     [Markup.button.callback(autoVerifyLabel, 'settings_toggle_verify')],
     [Markup.button.callback(chatLabel, 'settings_set_cancel_chat')],
-    [Markup.button.callback('◀️ Назад', 'settings_back')]
+    [Markup.button.callback('◀️ Назад', 'admin_panel_back')]
   ]);
 }
 
 module.exports = {
-  mainMenuKeyboard,
+  mainInlineKeyboard,
+  profileInlineKeyboard,
+  warningsInlineKeyboard,
+  shopInlineKeyboard,
+  notifyInlineKeyboard,
+  adminPanelInlineKeyboard,
   categoryKeyboard,
   yesNoKeyboard,
   genderKeyboard,
   currencyKeyboard,
   adminModerationKeyboard,
   auctionBidKeyboard,
-  adminPanelKeyboard,
   botSettingsKeyboard
 };
