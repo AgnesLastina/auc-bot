@@ -9,7 +9,7 @@ const AuctionDraft = require('../../db/models/AuctionDraft');
 const config = require('../../config');
 const { isAdmin, replaceInterface, sendScreen, removeReplyKeyboard, getAdminPanelText } = require('./_utils');
 
-// Если пользователь жмёт старую reply-кнопку — снимаем клавиатуру и подсказываем
+// Тихо снимаем старую reply-клавиатуру (без уведомления)
 bot.use(async (ctx, next) => {
   if (ctx.from?.id) await removeReplyKeyboard(ctx);
   return next();
@@ -58,10 +58,8 @@ bot.start(async (ctx) => {
   const userId = ctx.from.id;
   const payload = ctx.startPayload;
 
-  // ✅ убираем старую клавиатуру сразу
-  try {
-    await ctx.telegram.sendMessage(ctx.chat.id, '⌨️', { reply_markup: { remove_keyboard: true } });
-  } catch (e) {}
+  // тихо снимаем старую клавиатуру (без сообщения)
+  try { await ctx.telegram.sendMessage(ctx.chat.id, '\u200b', { reply_markup: { remove_keyboard: true } }).then(m => { try { ctx.telegram.deleteMessage(ctx.chat.id, m.message_id); } catch(e) {} }).catch(() => {}); } catch (e) {}
 
   if (payload) {
     const [action, ...idParts] = payload.split('_');

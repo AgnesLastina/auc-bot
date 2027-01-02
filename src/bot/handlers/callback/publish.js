@@ -1,6 +1,7 @@
 const bot = require('../../bot');
 const auctionService = require('../../../services/auction.service');
 const templateService = require('../../../services/template.service');
+const settingsService = require('../../../services/settings.service');
 const stateManager = require('../../../fsm/state.manager');
 const keyboards = require('../../keyboards/main');
 const AuctionDraft = require('../../../db/models/AuctionDraft');
@@ -20,21 +21,23 @@ function normalizePhotos(d) {
   return d;
 }
 
-// Возврат к выбору категории / списку черновиков
 async function backToCategories(ctx) {
   const s = stateManager.getState(ctx);
-  if (s?.draftId) {
-    // оставляем черновик как draft, чтобы можно было к нему вернуться
-    try { await auctionService.updateDraft(s.draftId, {}); } catch (e) {}
-  }
+  if (s?.draftId) { try { await auctionService.updateDraft(s.draftId, {}); } catch (e) {} }
   await safeDeleteCurrentMessage(ctx);
   stateManager.clearState(ctx);
+  try { await require('../drafts').showDraftsList(ctx, ctx.from.id); }
+  catch (e) { await ctx.reply('📂 У вас нет сохранённых черновиков.\n\nВыберите категорию нового аукциона:', keyboards.categoryKeyboard()); }
+}
 
-  try {
-    await require('../drafts').showDraftsList(ctx, ctx.from.id);
-  } catch (e) {
-    await ctx.reply('📂 У вас нет сохранённых черновиков.\n\nВыберите категорию нового аукциона:', keyboards.categoryKeyboard());
-  }
+// Кнопка «Назад» к главному профилю (как /start)
+async function backToMainProfile(ctx) {
+  await safeDeleteCurrentMessage(ctx);
+  stateManager.clearState(ctx);
+  const User = require('../../../db/models/User');
+  const u = await User.findOne({ telegramId: ctx.from.id });
+  const { renderMainMenu } = require('../../commands/menu');
+  await renderMainMenu(ctx, u);
 }
 
 bot.action('action_publish', async (ctx) => {
@@ -66,7 +69,6 @@ bot.action('action_publish', async (ctx) => {
 
   const isManual = !!s.manualMode;
 
-  // Фото параметров обязательно только для лошадей
   if (isManual && d.category === 'horse') {
     const paramPhotos = d.data.paramPhotos || [];
     if (paramPhotos.length === 0) {
@@ -83,7 +85,10 @@ bot.action('action_publish', async (ctx) => {
     } catch (e) { console.error('Template check error:', e.message); }
   }
 
-  if (skipVerification) {
+  const settings = await settingsService.get();
+  const autoPublish = (settings.publishMode === 'auto') || skipVerification;
+
+  if (autoPublish) {
     try {
       const auction = await auctionService.approveAuction(d._id, 0);
 
@@ -98,7 +103,7 @@ bot.action('action_publish', async (ctx) => {
       try {
         await ctx.telegram.sendMessage(
           config.ADMIN_CHAT_ID,
-          `✅ *Аукцион опубликован автоматически (по шаблону без изменений).*\n\n[🔗 Перейти к посту](${auction.channelPostUrl || ''})`,
+          `✅ *Аукцион опубликован автоматически.*\n\n[🔗 Перейти к посту](${auction.channelPostUrl || ''})`,
           { parse_mode: 'Markdown', disable_web_page_preview: true }
         );
       } catch (e) {}
@@ -106,13 +111,12 @@ bot.action('action_publish', async (ctx) => {
         await ctx.telegram.sendMessage(ctx.from.id, `✅ Ваш аукцион опубликован на канале!\n\n${auction.channelPostUrl || ''}`);
       } catch (e) {}
 
-      await replaceInterface(ctx, '✅ Опубликовано (по сохранённому шаблону без изменений).', {
-        ...keyboards.mainInlineKeyboard(isAdmin(ctx))
-      });
+      await safeDeleteCurrentMessage(ctx);
       stateManager.clearState(ctx);
+      await ctx.reply('✅ Опубликовано.\n\nВыберите действие в главном меню:', { reply_markup: { inline_keyboard: [[{ text: '◀️ Назад', callback_data: 'go_main_profile' }]] } });
       return;
     } catch (err) {
-      console.error('Skip-verification publish error:', err);
+      console.error('Auto-publish error:', err);
       await ctx.reply('⚠️ Не удалось опубликовать автоматически: ' + err.message + '\nОтправляю на проверку.');
     }
   }
@@ -122,27 +126,23 @@ bot.action('action_publish', async (ctx) => {
 
   if (isManual) { d.data.isManualFill = true; await d.save(); }
 
-  await replaceInterface(ctx, '✅ Отправлено на проверку.', { ...keyboards.mainInlineKeyboard(isAdmin(ctx)) });
+  await safeDeleteCurrentMessage(ctx);
   stateManager.clearState(ctx);
+  // ✅ Только кнопка «Назад» к главному профилю
+  await ctx.reply('✅ Отправлено на проверку.', {
+    reply_markup: { inline_keyboard: [[{ text: '◀️ Назад', callback_data: 'go_main_profile' }]] }
+  });
 });
 
-// Кнопка «◀️ Назад» в анкете
-bot.action('action_back_to_categories', async (ctx) => {
+// Возврат к главному профилю (/start)
+bot.action('go_main_profile', async (ctx) => {
   await ctx.answerCbQuery();
-  await backToCategories(ctx);
+  await backToMainProfile(ctx);
 });
 
-// Алиас для старых сообщений с «❌ Отменить»
-bot.action('action_cancel', async (ctx) => {
-  await ctx.answerCbQuery();
-  await backToCategories(ctx);
-});
-
-// Совместимость
-bot.action('back_to_categories', async (ctx) => {
-  await ctx.answerCbQuery();
-  await backToCategories(ctx);
-});
+bot.action('action_back_to_categories', async (ctx) => { await ctx.answerCbQuery(); await backToCategories(ctx); });
+bot.action('action_cancel', async (ctx) => { await ctx.answerCbQuery(); await backToCategories(ctx); });
+bot.action('back_to_categories', async (ctx) => { await ctx.answerCbQuery(); await backToCategories(ctx); });
 
 bot.action(/^fix_draft_(.+)$/, async (ctx) => {
   const draftId = ctx.match[1];

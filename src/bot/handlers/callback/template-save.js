@@ -14,7 +14,7 @@ bot.action('save_template', async (ctx) => {
 
   const data = draft.data || {};
   if (!data.species && !data.name) {
-    await ctx.reply('❌ Нечего сохранять — заполните хотя бы основные поля.', Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'cancel_edit')]]));
+    await ctx.reply('❌ Нечего сохранять — заполните хотя бы основные поля.', Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'action_back_to_categories')]]));
     return;
   }
 
@@ -30,6 +30,7 @@ bot.action('save_template', async (ctx) => {
     }
   );
   stateManager.addTempMessage(ctx, msg.message_id);
+  ctx.session.templateNameMsgId = msg.message_id;
 });
 
 bot.action('template_save_cancel', async (ctx) => {
@@ -53,7 +54,13 @@ bot.on('text', async (ctx, next) => {
   const text = ctx.message?.text;
   if (!text || text.startsWith('/')) return next();
   delete ctx.session.awaitingTemplateName;
+  // Удаляем введённое пользователем сообщение
   try { await ctx.deleteMessage(); } catch (e) {}
+  // Удаляем сообщение «Введите название…»
+  if (ctx.session.templateNameMsgId) {
+    try { await ctx.telegram.deleteMessage(ctx.chat.id, ctx.session.templateNameMsgId); } catch (e) {}
+    delete ctx.session.templateNameMsgId;
+  }
   await saveTemplateWithName(ctx, pending.draftId, pending.category, text.slice(0, 100));
 });
 
@@ -86,7 +93,6 @@ async function saveTemplateWithName(ctx, draftId, category, name) {
   }
 }
 
-// ✅ Кнопка «Закрыть» у уведомления о сохранённом шаблоне
 bot.action('close_template_saved', async (ctx) => {
   await ctx.answerCbQuery();
   try { await ctx.deleteMessage(); } catch (e) {}

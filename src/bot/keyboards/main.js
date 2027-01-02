@@ -5,6 +5,7 @@ const mainInlineKeyboard = (isAdmin = false) => {
     [Markup.button.callback('🛒 Создать аукцион', 'nav_create_auction')],
     [Markup.button.callback('🐎 КК кони', 'nav_kk')],
     [Markup.button.callback('📋 Мои аукционы', 'nav_my_auctions'), Markup.button.callback('🎯 Активные участия', 'nav_participations')],
+    [Markup.button.callback('⚠️ Варны', 'profile_warnings'), Markup.button.callback('🛒 Магазин', 'profile_shop')],
     [Markup.button.callback('🔔 Настройки уведомлений', 'nav_notify'), Markup.button.callback('🆘 Поддержка / Спор', 'nav_support')]
   ];
   if (isAdmin) rows.push([Markup.button.callback('👑 Админ-панель', 'nav_admin')]);
@@ -30,7 +31,6 @@ const adminPanelInlineKeyboard = () => Markup.inlineKeyboard([
   [Markup.button.callback('◀️ В главное меню', 'nav_main')]
 ]);
 
-// ✅ Кнопка «Назад» ведёт на nav_main (а не back_to_main)
 const categoryKeyboard = () => Markup.inlineKeyboard([
   [Markup.button.callback('🐴 Лошадь', 'category_horse')],
   [Markup.button.callback('💍 Аксессуар', 'category_accessory')],

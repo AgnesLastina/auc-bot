@@ -32,16 +32,16 @@ async function sendScreen(ctx, text, extra = {}) {
   });
 }
 
-// ✅ Принудительно убирает старую reply-клавиатуру у пользователя (один раз)
+// Тихая отправка remove_keyboard (без видимого сообщения — сразу удаляем)
 async function removeReplyKeyboard(ctx) {
   if (!ctx.from?.id) return;
   if (ctx.session?.replyKeyboardRemoved) return;
   try {
-    const msg = await ctx.telegram.sendMessage(ctx.chat.id, '⌨️ Клавиатура обновлена.', {
+    const msg = await ctx.telegram.sendMessage(ctx.chat.id, '\u200b', {
       reply_markup: { remove_keyboard: true }
     });
     ctx.session.replyKeyboardRemoved = true;
-    setTimeout(async () => { try { await ctx.telegram.deleteMessage(ctx.chat.id, msg.message_id); } catch (e) {} }, 1500);
+    try { await ctx.telegram.deleteMessage(ctx.chat.id, msg.message_id); } catch (e) {}
   } catch (e) {}
 }
 
