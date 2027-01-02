@@ -24,7 +24,6 @@ bot.action(/^admin_active_refresh_(\d+)$/, async (ctx) => { await ctx.answerCbQu
 async function renderActive(ctx, page) {
   const total = await Auction.countDocuments({ status: 'active' });
   if (!total) return replaceInterface(ctx, 'Нет активных.', { ...keyboards.adminPanelInlineKeyboard() });
-
   const maxPage = Math.max(0, Math.ceil(total / ACTIVE_PAGE_SIZE) - 1);
   const safePage = Math.min(Math.max(0, page), maxPage);
   const active = await Auction.find({ status: 'active' }).sort({ createdAt: -1 }).skip(safePage * ACTIVE_PAGE_SIZE).limit(ACTIVE_PAGE_SIZE);
@@ -39,7 +38,6 @@ async function renderActive(ctx, page) {
       `🏆 Лидер: ${a.currentLeader ? (a.currentLeader.username ? '@' + escapeHtml(a.currentLeader.username) : 'ID ' + a.currentLeader.userId) : 'нет ставок'}\n` +
       `📅 Конец: ${moment(a.endDate).format('DD.MM.YYYY HH:mm')}\n\n`;
   }
-
   const buttons = [];
   const nav = [];
   if (safePage > 0) nav.push(Markup.button.callback('◀️ Назад', `admin_active_page_${safePage - 1}`));
@@ -47,7 +45,6 @@ async function renderActive(ctx, page) {
   if (nav.length) buttons.push(nav);
   buttons.push([Markup.button.callback('🔄 Обновить', `admin_active_refresh_${safePage}`)]);
   buttons.push([Markup.button.callback('◀️ В админ-панель', 'admin_panel_back')]);
-
   await replaceInterface(ctx, msg, { ...Markup.inlineKeyboard(buttons) });
 }
 
@@ -62,13 +59,11 @@ bot.action('admin_pending', async (ctx) => {
       removed = r.deletedCount || 0;
     }
   } catch (e) {}
-
   const pending = await AuctionDraft.find({ status: 'pending_review' }).sort({ createdAt: -1 }).limit(10);
   if (!pending.length) {
     const text = removed ? `Нет аукционов на проверке.\n🧹 Удалено: ${removed}` : 'Нет аукционов на проверке.';
     return replaceInterface(ctx, text, { ...keyboards.adminPanelInlineKeyboard() });
   }
-
   let msg = `<b>📝 На проверке:</b> ${pending.length}\n`;
   if (removed) msg += `🧹 Удалено: ${removed}\n`;
   msg += '\n';
@@ -79,7 +74,6 @@ bot.action('admin_pending', async (ctx) => {
     buttons.push([Markup.button.callback(`Модерировать #${i + 1}`, `admin_moderate_${d._id}`)]);
   });
   buttons.push([Markup.button.callback('◀️ В админ-панель', 'admin_panel_back')]);
-
   await replaceInterface(ctx, msg, { ...Markup.inlineKeyboard(buttons) });
 });
 
@@ -140,9 +134,44 @@ bot.action('admin_logs', async (ctx) => {
   await replaceInterface(ctx, msg, { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В админ-панель', 'admin_panel_back')]]) });
 });
 
-bot.action('admin_warn', async (ctx) => { if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔'); await ctx.answerCbQuery(); ctx.session.adminWarnMode = true; await ctx.reply('⚠️ Введите: <code>ID причина</code>', { parse_mode: 'HTML', reply_markup: { force_reply: true } }); });
-bot.action('admin_points_add', async (ctx) => { if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔'); await ctx.answerCbQuery(); ctx.session.adminPointsMode = 'add'; await ctx.reply('➕ Введите: <code>ID сумма [причина]</code>', { parse_mode: 'HTML', reply_markup: { force_reply: true } }); });
-bot.action('admin_points_remove', async (ctx) => { if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔'); await ctx.answerCbQuery(); ctx.session.adminPointsMode = 'remove'; await ctx.reply('➖ Введите: <code>ID сумма [причина]</code>', { parse_mode: 'HTML', reply_markup: { force_reply: true } }); });
+// ✅ Варн/баллы — с кнопкой «Отменить»
+bot.action('admin_warn', async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔');
+  await ctx.answerCbQuery();
+  ctx.session.adminWarnMode = true;
+  ctx.session.adminModeMsg = await ctx.reply(
+    '⚠️ <b>Выдача варна</b>\n\nВведите: <code>ID причина</code>',
+    { parse_mode: 'HTML', reply_markup: { force_reply: true, ...Markup.inlineKeyboard([[Markup.button.callback('❌ Отменить', 'admin_action_cancel')]]).reply_markup } }
+  ).then(m => m.message_id);
+});
+
+bot.action('admin_points_add', async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔');
+  await ctx.answerCbQuery();
+  ctx.session.adminPointsMode = 'add';
+  ctx.session.adminModeMsg = await ctx.reply(
+    '➕ <b>Начисление баллов</b>\n\nВведите: <code>ID сумма [причина]</code>',
+    { parse_mode: 'HTML', reply_markup: { force_reply: true, ...Markup.inlineKeyboard([[Markup.button.callback('❌ Отменить', 'admin_action_cancel')]]).reply_markup } }
+  ).then(m => m.message_id);
+});
+
+bot.action('admin_points_remove', async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔');
+  await ctx.answerCbQuery();
+  ctx.session.adminPointsMode = 'remove';
+  ctx.session.adminModeMsg = await ctx.reply(
+    '➖ <b>Снятие баллов</b>\n\nВведите: <code>ID сумма [причина]</code>',
+    { parse_mode: 'HTML', reply_markup: { force_reply: true, ...Markup.inlineKeyboard([[Markup.button.callback('❌ Отменить', 'admin_action_cancel')]]).reply_markup } }
+  ).then(m => m.message_id);
+});
+
+bot.action('admin_action_cancel', async (ctx) => {
+  await ctx.answerCbQuery('Отменено');
+  delete ctx.session.adminWarnMode;
+  delete ctx.session.adminPointsMode;
+  if (ctx.session.adminModeMsg) { try { await ctx.telegram.deleteMessage(ctx.chat.id, ctx.session.adminModeMsg); } catch (e) {} delete ctx.session.adminModeMsg; }
+  try { await ctx.deleteMessage(); } catch (e) {}
+});
 
 bot.action('admin_settings', async (ctx) => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery('⛔');
@@ -175,10 +204,11 @@ bot.on('text', async (ctx, next) => {
       else await pointsService.removePoints(uid, amount, reason);
       await ModerationLog.create({ adminId: ctx.from.id, targetUserId: uid, action: 'edit', reason: (mode === 'add' ? '+' : '−') + Math.abs(amount) + ' баллов' + (reason ? `: ${reason}` : '') }).catch(() => {});
       try { await ctx.telegram.sendMessage(uid, `⭐ Ваши баллы изменены: ${mode === 'add' ? '+' : '−'}${Math.abs(amount)}${reason ? `\nПричина: ${reason}` : ''}`); } catch (e) {}
+      if (ctx.session.adminModeMsg) { try { await ctx.telegram.deleteMessage(ctx.chat.id, ctx.session.adminModeMsg); } catch (e) {} delete ctx.session.adminModeMsg; }
+      try { await ctx.deleteMessage(); } catch (e) {}
       await ctx.reply(`✅ Готово. Пользователь ${uid}, ${mode === 'add' ? '+' : '−'}${Math.abs(amount)} баллов.`);
       return;
     }
-
     if (isWarn) {
       delete ctx.session.adminWarnMode;
       const parts = text.split(/\s+/);
@@ -188,6 +218,8 @@ bot.on('text', async (ctx, next) => {
       const warningsService = require('../../services/warnings.service');
       const r = await warningsService.addWarning(uid, ctx.from.id, reason);
       await ModerationLog.create({ adminId: ctx.from.id, targetUserId: uid, action: 'ban', reason: 'Варн: ' + (reason || 'без причины') }).catch(() => {});
+      if (ctx.session.adminModeMsg) { try { await ctx.telegram.deleteMessage(ctx.chat.id, ctx.session.adminModeMsg); } catch (e) {} delete ctx.session.adminModeMsg; }
+      try { await ctx.deleteMessage(); } catch (e) {}
       await ctx.reply(`✅ Варн выдан пользователю ${uid}. Активных варнов: ${r.activeCount}${r.autoBanned ? '\n🚫 Сработал автобан на месяц (5 варнов)' : ''}`);
       try { await ctx.telegram.sendMessage(uid, `⚠️ Вам выдан варн.\nПричина: ${reason || 'не указана'}\nСрок: 3 недели.`); } catch (e) {}
       return;

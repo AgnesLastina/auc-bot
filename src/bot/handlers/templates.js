@@ -17,29 +17,19 @@ async function showTemplatesList(ctx, userId) {
     return;
   }
 
-  let message =
-    '📁 *Ваши шаблоны:*\n' +
-    'ℹ️ _Шаблоны хранятся 3 недели с момента создания, затем удаляются автоматически._\n\n';
-
+  let message = '📁 *Ваши шаблоны:*\nℹ️ _Шаблоны хранятся 3 недели с момента создания, затем удаляются автоматически._\n\n';
   templates.forEach((t, i) => {
     const cat = t.category === 'horse' ? '🐴' : t.category === 'accessory' ? '💍' : '🧪';
     const expiresAt = t.expiresAt ? moment(t.expiresAt).format('DD.MM.YYYY') : moment(t.createdAt).add(21, 'days').format('DD.MM.YYYY');
     const photosCount = (t.data?.paramPhotos || []).length;
-    message +=
-      `${i + 1}. ${cat} *${t.name}*\n` +
-      `   ${t.isVerified ? '✅' : '⏳'} | ${moment(t.createdAt).format('DD.MM.YYYY')}` +
-      `${t.usageCount > 0 ? ` | исп. ${t.usageCount} раз` : ''}\n` +
-      `   📸 Фото параметров: ${photosCount > 0 ? photosCount + ' шт.' : 'нет'}\n` +
-      `   🗓 Удаление: *${expiresAt}*\n\n`;
+    message += `${i + 1}. ${cat} *${t.name}*\n   ${t.isVerified ? '✅' : '⏳'} | ${moment(t.createdAt).format('DD.MM.YYYY')}${t.usageCount > 0 ? ` | исп. ${t.usageCount} раз` : ''}\n   📸 Фото параметров: ${photosCount > 0 ? photosCount + ' шт.' : 'нет'}\n   🗓 Удаление: *${expiresAt}*\n\n`;
   });
 
-  const buttons = templates.map((t, i) => {
-    return [
-      Markup.button.callback(`▶️ ${i + 1}`, `template_use_${t._id}`),
-      Markup.button.callback(`✏️ ${i + 1}`, `template_rename_${t._id}`),
-      Markup.button.callback(`🗑 ${i + 1}`, `template_delete_${t._id}`)
-    ];
-  });
+  const buttons = templates.map((t, i) => [
+    Markup.button.callback(`▶️ ${i + 1}`, `template_use_${t._id}`),
+    Markup.button.callback(`✏️ ${i + 1}`, `template_rename_${t._id}`),
+    Markup.button.callback(`🗑 ${i + 1}`, `template_delete_${t._id}`)
+  ]);
   buttons.push([Markup.button.callback('◀️ Назад', 'templates_back')]);
 
   const msg = await ctx.reply(message, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
@@ -48,14 +38,17 @@ async function showTemplatesList(ctx, userId) {
 
 module.exports = (bot) => {
   bot.action('show_templates', async (ctx) => { await ctx.answerCbQuery(); await showTemplatesList(ctx, ctx.from.id); });
-  bot.action('templates_back', async (ctx) => { await ctx.answerCbQuery(); try { await ctx.deleteMessage(); } catch (e) {} await ctx.reply('📋 Главное меню', keyboards.mainMenuKeyboard(config.ADMIN_IDS.includes(ctx.from.id))); });
+  bot.action('templates_back', async (ctx) => {
+    await ctx.answerCbQuery();
+    try { await ctx.deleteMessage(); } catch (e) {}
+    await require('./drafts').showCategoryChoice(ctx);
+  });
 
   bot.action(/^template_use_(.+)$/, async (ctx) => {
     await ctx.answerCbQuery();
     const template = await templateService.getTemplate(ctx.match[1], ctx.from.id);
     if (!template) return ctx.reply('❌ Шаблон не найден');
     await deleteMessages(ctx, stateManager.getTempMessages(ctx)); stateManager.clearTempMessages(ctx);
-    try { await ctx.deleteMessage(); } catch (e) {}
 
     const draft = await auctionService.createDraft(ctx.from.id, template.category);
 
@@ -64,15 +57,9 @@ module.exports = (bot) => {
     delete cleanData.endDateFormatted;
 
     const mainPhoto = template.data?.mainPhoto || template.mainPhoto || null;
-    const paramPhotos = Array.isArray(template.data?.paramPhotos)
-      ? template.data.paramPhotos
-      : (Array.isArray(template.paramPhotos) ? template.paramPhotos : []);
+    const paramPhotos = Array.isArray(template.data?.paramPhotos) ? template.data.paramPhotos : (Array.isArray(template.paramPhotos) ? template.paramPhotos : []);
 
-    await auctionService.updateDraft(draft._id, {
-      ...cleanData,
-      mainPhoto,
-      paramPhotos
-    });
+    await auctionService.updateDraft(draft._id, { ...cleanData, mainPhoto, paramPhotos });
 
     await templateService.touchTemplate(template._id, ctx.from.id);
     stateManager.createAuctionState(ctx, template.category);
@@ -80,7 +67,10 @@ module.exports = (bot) => {
 
     const freshDraft = await AuctionDraft.findById(draft._id);
     await showAuctionTemplate(ctx, freshDraft.category, freshDraft, ctx.from.id);
-    await ctx.reply('⚠️ Шаблон загружен. Не забудьте указать новую дату окончания аукциона!');
+
+    // ✅ Автоудаление через 5 секунд
+    const notice = await ctx.reply('⚠️ Шаблон загружен. Не забудьте указать новую дату окончания аукциона!');
+    setTimeout(async () => { try { await ctx.telegram.deleteMessage(ctx.chat.id, notice.message_id); } catch (e) {} }, 5000);
   });
 
   bot.action(/^template_rename_(.+)$/, async (ctx) => {
@@ -104,7 +94,6 @@ module.exports = (bot) => {
     await showTemplatesList(ctx, ctx.from.id);
   });
 
-  // ✅ Сначала confirm — чтобы не перехватывался общим template_delete_
   bot.action(/^template_delete_confirm_(.+)$/, async (ctx) => {
     await ctx.answerCbQuery('Удалено');
     await templateService.deleteTemplate(ctx.match[1], ctx.from.id);
@@ -112,7 +101,6 @@ module.exports = (bot) => {
     await showTemplatesList(ctx, ctx.from.id);
   });
 
-  // ✅ Исключаем confirm_ из общего обработчика
   bot.action(/^template_delete_(?!confirm_)(.+)$/, async (ctx) => {
     await ctx.answerCbQuery();
     const t = await templateService.getTemplate(ctx.match[1], ctx.from.id);

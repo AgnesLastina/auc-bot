@@ -1,4 +1,3 @@
-// src/bot/handlers/callback/admin-send.js
 const settingsService = require('../../../services/settings.service');
 const auctionService = require('../../../services/auction.service');
 const keyboards = require('../../keyboards/main');
@@ -22,7 +21,6 @@ async function sendToAdminChat(ctx, draft, isManual = false) {
   const manualBadge = isManual ? '\n✍️ *Режим: ручное заполнение*' : '\n📸 *Режим: фото*';
   const am = `${t}\n\n━━━━━━━━━━━━━━━━\n🆔 ID: #${draft._id.toString().slice(-6)}\n👤 Продавец: @${user?.username || 'нет'} | ${draft.userId}\n📅 Дата: ${moment().format('DD.MM.YYYY HH:mm')} МСК\n📦 Категория: ${draft.category === 'horse' ? 'Лошадь' : draft.category === 'accessory' ? 'Аксессуар' : 'Зелье'}${manualBadge}`;
 
-  // Уведомляем админ-чат (текст без публикации)
   try {
     if (draft.data.mainPhoto) {
       await ctx.telegram.sendPhoto(config.ADMIN_CHAT_ID, draft.data.mainPhoto, { caption: am, parse_mode: 'HTML' });
@@ -31,48 +29,7 @@ async function sendToAdminChat(ctx, draft, isManual = false) {
     }
   } catch (e) { console.warn('Could not notify admin:', e.message); }
 
-  // Если настройки — авто, публикуем сразу (без проверки)
-  if (settings.publishMode === 'auto' && !isManual) {
-    try {
-      const auction = await auctionService.approveAuction(draft._id, 0);
-
-      // Закреп (если запрошен)
-      if (draft.data.pinRequested && (draft.data.pinDays || 0) > 0) {
-        try {
-          const pinService = require('../../../services/pin.service');
-          await pinService.requestPin(auction, draft.data.pinDays);
-          await pinService.processQueue(ctx.telegram ? require('../../bot') : null);
-        } catch (e) { console.error('pin error:', e.message); }
-      }
-
-      try {
-        await ctx.telegram.sendMessage(
-          config.ADMIN_CHAT_ID,
-          `✅ Аукцион #${draft._id.toString().slice(-6)} опубликован автоматически.\n[🔗 Перейти к посту](${auction.channelPostUrl || ''})`,
-          { parse_mode: 'Markdown', disable_web_page_preview: true }
-        );
-      } catch (e) {}
-
-      try {
-        await ctx.telegram.sendMessage(draft.userId, `✅ Ваш аукцион опубликован на канале!\n\n${auction.channelPostUrl || ''}`);
-      } catch (e) {}
-
-      return { published: true, auction };
-    } catch (err) {
-      console.error('Auto-publish error:', err);
-      try {
-        const keyboardMsg = await ctx.telegram.sendMessage(
-          config.ADMIN_CHAT_ID,
-          `⚠️ Не удалось опубликовать автоматически: ${err.message}\n\nПроверьте вручную.`,
-          keyboards.adminModerationKeyboard(draft._id)
-        );
-        await AuctionDraft.findByIdAndUpdate(draft._id, { adminKeyboardMsgId: keyboardMsg.message_id });
-      } catch (e) {}
-      return { published: false };
-    }
-  }
-
-  // Иначе — на ручную проверку
+  // Только уведомление админу. Публикацию выполняет publish.js
   const keyboardMsg = await ctx.telegram.sendMessage(
     config.ADMIN_CHAT_ID,
     'Действия модерации:',

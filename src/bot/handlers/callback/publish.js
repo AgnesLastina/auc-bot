@@ -10,6 +10,7 @@ const { validateRequiredFields, formatMissingFields } = require('../../../utils/
 const { sendToAdminChat } = require('./admin-send');
 const { showAuctionTemplate } = require('./template');
 const { isAdmin, replaceInterface, requireUsername } = require('../../commands/_utils');
+const { Markup } = require('telegraf');
 
 const safeDeleteCurrentMessage = async (ctx) => { try { await ctx.deleteMessage(); } catch (e) {} };
 
@@ -30,7 +31,6 @@ async function backToCategories(ctx) {
   catch (e) { await ctx.reply('📂 У вас нет сохранённых черновиков.\n\nВыберите категорию нового аукциона:', keyboards.categoryKeyboard()); }
 }
 
-// Кнопка «Назад» к главному профилю (как /start)
 async function backToMainProfile(ctx) {
   await safeDeleteCurrentMessage(ctx);
   stateManager.clearState(ctx);
@@ -100,20 +100,20 @@ bot.action('action_publish', async (ctx) => {
         } catch (e) { console.error('pin error:', e.message); }
       }
 
-      try {
-        await ctx.telegram.sendMessage(
-          config.ADMIN_CHAT_ID,
-          `✅ *Аукцион опубликован автоматически.*\n\n[🔗 Перейти к посту](${auction.channelPostUrl || ''})`,
-          { parse_mode: 'Markdown', disable_web_page_preview: true }
-        );
-      } catch (e) {}
-      try {
-        await ctx.telegram.sendMessage(ctx.from.id, `✅ Ваш аукцион опубликован на канале!\n\n${auction.channelPostUrl || ''}`);
-      } catch (e) {}
-
+      // ✅ Одно сообщение пользователю + кнопка «В главное меню»
       await safeDeleteCurrentMessage(ctx);
       stateManager.clearState(ctx);
-      await ctx.reply('✅ Опубликовано.\n\nВыберите действие в главном меню:', { reply_markup: { inline_keyboard: [[{ text: '◀️ Назад', callback_data: 'go_main_profile' }]] } });
+
+      const postLink = auction.channelPostUrl || '';
+      const text =
+        `✅ <b>Пост принят автоматически!</b>\n\n` +
+        (postLink ? `🔗 ${postLink}` : '');
+      await ctx.reply(text, {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: '🏠 В главное меню', callback_data: 'go_main_profile' }]]
+        }
+      });
       return;
     } catch (err) {
       console.error('Auto-publish error:', err);
@@ -128,13 +128,12 @@ bot.action('action_publish', async (ctx) => {
 
   await safeDeleteCurrentMessage(ctx);
   stateManager.clearState(ctx);
-  // ✅ Только кнопка «Назад» к главному профилю
+
   await ctx.reply('✅ Отправлено на проверку.', {
-    reply_markup: { inline_keyboard: [[{ text: '◀️ Назад', callback_data: 'go_main_profile' }]] }
+    reply_markup: { inline_keyboard: [[{ text: '🏠 В главное меню', callback_data: 'go_main_profile' }]] }
   });
 });
 
-// Возврат к главному профилю (/start)
 bot.action('go_main_profile', async (ctx) => {
   await ctx.answerCbQuery();
   await backToMainProfile(ctx);

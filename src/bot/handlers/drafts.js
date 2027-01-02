@@ -6,33 +6,40 @@ const { Markup } = require('telegraf');
 const moment = require('moment');
 const { deleteMessages } = require('../../utils/telegram-helpers');
 const { showAuctionTemplate } = require('./callback');
+const { isAdmin, replaceInterface, sendScreen } = require('../commands/_utils');
 
-async function showDraftsList(ctx, userId) {
-  // ✅ Не показываем пустые черновики (без species/name) — они могли создаться случайно
+async function showCategoryChoice(ctx) {
+  await replaceInterface(ctx, '📂 У вас нет сохранённых черновиков.\n\nВыберите категорию нового аукциона:', {
+    ...keyboards.categoryKeyboard()
+  });
+}
+
+async function showDraftsList(ctx, userId, fromMenu = false) {
   const allDrafts = await AuctionDraft.find({ userId, status: { $in: ['draft', 'needs_revision'] } }).sort({ createdAt: -1 }).limit(20);
   const drafts = allDrafts.filter(d => d.data && (d.data.species || d.data.name));
 
   if (drafts.length === 0) {
-    const msg = await ctx.reply('📂 У вас нет сохранённых черновиков.\n\nВыберите категорию нового аукциона:', keyboards.categoryKeyboard());
-    stateManager.addTempMessage(ctx, msg.message_id);
-    return;
+    return showCategoryChoice(ctx);
   }
-  let message = '📂 *Ваши черновики:*\n\n';
+
+  let message = '📂 <b>Ваши черновики:</b>\n\n';
   for (let i = 0; i < drafts.length; i++) {
     const d = drafts[i];
     const cat = d.category === 'horse' ? '🐴 Лошадь' : d.category === 'accessory' ? '💍 Аксессуар' : '🧪 Зелье';
     const name = d.data.name || d.data.species || 'Без названия';
     const status = d.status === 'needs_revision' ? '✏️ требует доработки' : '📝 черновик';
-    message += `${i + 1}. ${cat} — *${name}*\n   ${status} | ${moment(d.createdAt).format('DD.MM.YYYY HH:mm')}\n   ID: #${d._id.toString().slice(-6)}\n\n`;
+    message += `${i + 1}. ${cat} — <b>${name}</b>\n   ${status} | ${moment(d.createdAt).format('DD.MM.YYYY HH:mm')}\n\n`;
   }
-  const buttons = drafts.map(d => {
-    const shortId = d._id.toString().slice(-6);
-    return [Markup.button.callback(`▶️ #${shortId} продолжить`, `draft_continue_${d._id}`), Markup.button.callback(`🗑 #${shortId}`, `draft_delete_${d._id}`)];
+
+  const buttons = drafts.map((d) => {
+    const idx = drafts.indexOf(d) + 1;
+    return [Markup.button.callback(`▶️ #${idx} продолжить`, `draft_continue_${d._id}`), Markup.button.callback(`🗑 #${idx}`, `draft_delete_${d._id}`)];
   });
   buttons.push([Markup.button.callback('🆕 Создать новый', 'draft_new')]);
-  buttons.push([Markup.button.callback('❌ Закрыть', 'draft_close')]);
-  const msg = await ctx.reply(message, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
-  stateManager.addTempMessage(ctx, msg.message_id);
+  // ✅ «Назад» → к выбору категории
+  buttons.push([Markup.button.callback('◀️ Назад', 'draft_back_to_categories')]);
+
+  await replaceInterface(ctx, message, { ...Markup.inlineKeyboard(buttons) });
 }
 
 module.exports = (bot) => {
@@ -44,44 +51,40 @@ module.exports = (bot) => {
     if (!draft || draft.userId !== ctx.from.id) return ctx.reply('❌ Черновик не найден');
     await deleteMessages(ctx, stateManager.getTempMessages(ctx));
     stateManager.clearTempMessages(ctx);
-    try { await ctx.deleteMessage(); } catch (e) {}
     stateManager.createAuctionState(ctx, draft.category);
     stateManager.updateState(ctx, { draftId: draft._id, category: draft.category, manualMode: draft.data.isManualFill || false });
     await showAuctionTemplate(ctx, draft.category, draft, ctx.from.id);
   });
 
-  // ✅ Удаление: проверяем владельца и результат
   bot.action(/^draft_delete_(.+)$/, async (ctx) => {
     const draftId = ctx.match[1];
     const draft = await AuctionDraft.findById(draftId);
     await ctx.answerCbQuery();
-    if (!draft) {
-      await ctx.reply('❌ Черновик не найден');
-      return;
-    }
-    if (draft.userId !== ctx.from.id) {
-      await ctx.reply('❌ Нет доступа к этому черновику');
-      return;
-    }
+    if (!draft) return ctx.reply('❌ Черновик не найден');
+    if (draft.userId !== ctx.from.id) return ctx.reply('❌ Нет доступа к этому черновику');
     const res = await AuctionDraft.deleteOne({ _id: draftId, userId: ctx.from.id });
-    if (res.deletedCount === 0) {
-      await ctx.reply('❌ Не удалось удалить черновик');
-      return;
-    }
-    try { await ctx.deleteMessage(); } catch (e) {}
+    if (res.deletedCount === 0) return ctx.reply('❌ Не удалось удалить черновик');
     await showDraftsList(ctx, ctx.from.id);
   });
 
   bot.action('draft_new', async (ctx) => {
     await ctx.answerCbQuery();
-    try { await ctx.deleteMessage(); } catch (e) {}
-    const msg = await ctx.reply('Выберите категорию нового аукциона:', keyboards.categoryKeyboard());
-    stateManager.addTempMessage(ctx, msg.message_id);
+    await showCategoryChoice(ctx);
   });
 
-  bot.action('draft_close', async (ctx) => { await ctx.answerCbQuery(); try { await ctx.deleteMessage(); } catch (e) {} await ctx.reply('📋 Главное меню', keyboards.mainMenuKeyboard(config.ADMIN_IDS.includes(ctx.from.id))); });
+  bot.action('draft_back_to_categories', async (ctx) => {
+    await ctx.answerCbQuery();
+    await showCategoryChoice(ctx);
+  });
 
-  return { showDraftsList };
+  // Алиас на случай старых кнопок
+  bot.action('draft_close', async (ctx) => {
+    await ctx.answerCbQuery();
+    await showCategoryChoice(ctx);
+  });
+
+  return { showDraftsList, showCategoryChoice };
 };
 
 module.exports.showDraftsList = showDraftsList;
+module.exports.showCategoryChoice = showCategoryChoice;

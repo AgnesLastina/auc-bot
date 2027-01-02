@@ -45,7 +45,6 @@ async function renderProfile(ctx) {
   await replaceInterface(ctx, text, { ...keyboards.profileInlineKeyboard() });
 }
 
-// ✅ Алиасы «Назад» → главное меню
 bot.action('nav_main', async (ctx) => {
   await ctx.answerCbQuery();
   const u = await auctionService.findOrCreateUser(ctx.from.id, ctx.from);
@@ -63,7 +62,7 @@ bot.action('nav_profile', async (ctx) => { await ctx.answerCbQuery(); await rend
 bot.action('nav_create_auction', async (ctx) => {
   await ctx.answerCbQuery();
   if (!(await requireUsername(ctx))) return;
-  try { await require('../handlers/drafts').showDraftsList(ctx, ctx.from.id); } catch (e) { await ctx.reply('❌ Ошибка. Попробуйте позже.'); }
+  try { await require('../handlers/drafts').showDraftsList(ctx, ctx.from.id, true); } catch (e) { await ctx.reply('❌ Ошибка. Попробуйте позже.'); }
 });
 
 bot.action('nav_my_auctions', async (ctx) => { await ctx.answerCbQuery(); await require('./my-auctions').showMyAuctions(ctx); });
@@ -117,7 +116,12 @@ bot.action('profile_warnings', async (ctx) => {
     text += `\nИстория (истёкшие): ${expired.length}\n`;
     expired.slice(-5).forEach((w) => { text += `• ${escapeHtml(w.reason || 'без причины')} — истёк ${moment(w.expiresAt).format('DD.MM.YYYY')}\n`; });
   }
-  await replaceInterface(ctx, text, { ...keyboards.warningsInlineKeyboard() });
+  await replaceInterface(ctx, text, {
+    ...Markup.inlineKeyboard([
+      [Markup.button.callback('🛒 Магазин', 'profile_shop')],
+      [Markup.button.callback('◀️ В главное меню', 'nav_main')]
+    ])
+  });
 });
 
 bot.action('profile_shop', async (ctx) => {
@@ -134,7 +138,8 @@ bot.action('profile_shop', async (ctx) => {
     buttons.push([Markup.button.callback(`Купить ${canBuy} дн. (${canBuy * price})`, `shop_buy_${canBuy}`)]);
   }
   buttons.push([Markup.button.callback('✏️ Ввести количество', 'shop_buy_manual')]);
-  buttons.push([Markup.button.callback('◀️ Назад', 'nav_profile')]);
+  // ✅ Назад из магазина сразу в главное меню
+  buttons.push([Markup.button.callback('◀️ В главное меню', 'nav_main')]);
   await replaceInterface(ctx, text, { ...Markup.inlineKeyboard(buttons) });
 });
 
@@ -144,14 +149,20 @@ bot.action(/^shop_buy_(\d+)$/, async (ctx) => {
   const pinService = require('../../services/pin.service');
   try {
     const r = await pinService.buyPins(ctx.from.id, days);
-    await replaceInterface(ctx, `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`, { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) });
+    await replaceInterface(ctx, `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`, {
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('◀️ В магазин', 'profile_shop')],
+        [Markup.button.callback('🏠 В главное меню', 'nav_main')]
+      ])
+    });
   } catch (e) { await ctx.reply('❌ ' + e.message); }
 });
 
 bot.action('shop_buy_manual', async (ctx) => {
   await ctx.answerCbQuery();
   ctx.session.awaitingShopDays = true;
-  await ctx.reply('✏️ Введите количество дней закрепа (целое число от 1):', { reply_markup: { force_reply: true } });
+  const msg = await ctx.reply('✏️ Введите количество дней закрепа (целое число от 1):', { reply_markup: { force_reply: true } });
+  ctx.session.shopDaysMsgId = msg.message_id;
 });
 
 bot.on('text', async (ctx, next) => {
@@ -161,11 +172,23 @@ bot.on('text', async (ctx, next) => {
   const n = parseInt(text, 10);
   if (!Number.isInteger(n) || n < 1) { await ctx.reply('❌ Введите целое число от 1'); return; }
   ctx.session.awaitingShopDays = false;
+
+  // ✅ Удаляем «Введите количество…» и сообщение пользователя
   try { await ctx.deleteMessage(); } catch (e) {}
+  if (ctx.session.shopDaysMsgId) {
+    try { await ctx.telegram.deleteMessage(ctx.chat.id, ctx.session.shopDaysMsgId); } catch (e) {}
+    delete ctx.session.shopDaysMsgId;
+  }
+
   const pinService = require('../../services/pin.service');
   try {
     const r = await pinService.buyPins(ctx.from.id, n);
-    await replaceInterface(ctx, `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`, { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ В магазин', 'profile_shop')]]) });
+    await replaceInterface(ctx, `✅ Куплено закрепов: <b>${r.days}</b> дн.\nСписано: <b>${r.cost}</b> баллов.\n\n💰 Осталось баллов: <b>${r.points}</b>\n📌 Закрепов в наличии: <b>${r.pinDays} дн.</b>`, {
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('◀️ В магазин', 'profile_shop')],
+        [Markup.button.callback('🏠 В главное меню', 'nav_main')]
+      ])
+    });
   } catch (e) { await ctx.reply('❌ ' + e.message); }
 });
 

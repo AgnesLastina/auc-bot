@@ -13,6 +13,11 @@ function fmtOrder(o, idx) {
   return `${idx}. 🐎 КК конь: <b>${esc(o.percent)}</b>\n   Количество: <b>${o.quantity}</b>\n   Заказчик: ${who} (${o.userId})`;
 }
 
+const PERCENT_MAP = {
+  'gt73': '>73%', '73': '73%', '78': '78%', '82': '82%', '86': '86%', 'gt86': '>86%'
+};
+const PERCENT_REVERSE = Object.fromEntries(Object.entries(PERCENT_MAP).map(([k, v]) => [v, k]));
+
 const kkMainInline = () => Markup.inlineKeyboard([
   [Markup.button.callback('🛒 Купить', 'kk_buy'), Markup.button.callback('💰 Продать', 'kk_sell')],
   [Markup.button.callback('📋 Мои заказы', 'kk_my')],
@@ -55,8 +60,8 @@ async function renderBuyForm(ctx) {
     'Выберите процент и количество, затем «✅ Опубликовать».';
 
   const buttons = [
-    [Markup.button.callback('>73%', 'kk_pct_>73%'), Markup.button.callback('73%', 'kk_pct_73%'), Markup.button.callback('78%', 'kk_pct_78%')],
-    [Markup.button.callback('82%', 'kk_pct_82%'), Markup.button.callback('86%', 'kk_pct_86%'), Markup.button.callback('>86%', 'kk_pct_>86%')],
+    [Markup.button.callback('>73%', 'kk_pct_gt73'), Markup.button.callback('73%', 'kk_pct_73'), Markup.button.callback('78%', 'kk_pct_78')],
+    [Markup.button.callback('82%', 'kk_pct_82'), Markup.button.callback('86%', 'kk_pct_86'), Markup.button.callback('>86%', 'kk_pct_gt86')],
     [Markup.button.callback('🔢 Количество', 'kk_quantity'), Markup.button.callback('✅ Опубликовать', 'kk_publish')],
     [Markup.button.callback('◀️ Назад', 'kk_back_main')]
   ];
@@ -68,10 +73,11 @@ async function renderBuyForm(ctx) {
   await replaceInterface(ctx, text, { ...Markup.inlineKeyboard(buttons) });
 }
 
-bot.action(/^kk_pct_(.+)$/, async (ctx) => {
-  const val = decodeURIComponent(ctx.match[1]);
-  const allowed = ['>73%', '73%', '78%', '82%', '86%', '>86%'];
-  if (!allowed.includes(val)) return ctx.answerCbQuery('❌ Некорректный процент');
+// ✅ Без decodeURIComponent — код в callback, карта в PERCENT_MAP
+bot.action(/^kk_pct_(gt73|73|78|82|86|gt86)$/, async (ctx) => {
+  const key = ctx.match[1];
+  const val = PERCENT_MAP[key];
+  if (!val) return ctx.answerCbQuery('❌ Некорректный процент');
   if (!ctx.session?.kkDraft) ctx.session.kkDraft = { percent: null, quantity: null };
   ctx.session.kkDraft.percent = val;
   await ctx.answerCbQuery(`Выбрано: ${val}`);
@@ -81,7 +87,8 @@ bot.action(/^kk_pct_(.+)$/, async (ctx) => {
 bot.action('kk_quantity', async (ctx) => {
   await ctx.answerCbQuery();
   ctx.session.kkAwaitingQty = true;
-  await ctx.reply('🔢 Введите количество коней (целое число от 1):', { reply_markup: { force_reply: true } });
+  const msg = await ctx.reply('🔢 Введите количество коней (целое число от 1):', { reply_markup: { force_reply: true } });
+  ctx.session.kkQtyMsgId = msg.message_id;
 });
 
 bot.on('text', async (ctx, next) => {
@@ -94,6 +101,7 @@ bot.on('text', async (ctx, next) => {
   if (!ctx.session.kkDraft) ctx.session.kkDraft = { percent: null, quantity: null };
   ctx.session.kkDraft.quantity = n;
   try { await ctx.deleteMessage(); } catch (e) {}
+  if (ctx.session.kkQtyMsgId) { try { await ctx.telegram.deleteMessage(ctx.chat.id, ctx.session.kkQtyMsgId); } catch (e) {} delete ctx.session.kkQtyMsgId; }
   await renderBuyForm(ctx);
 });
 
@@ -110,43 +118,26 @@ bot.action('kk_publish', async (ctx) => {
   } catch (e) { await ctx.reply('❌ Ошибка при публикации заказа'); }
 });
 
-bot.action('kk_back_main', async (ctx) => {
-  await ctx.answerCbQuery();
-  await showKkMain(ctx);
-});
+bot.action('kk_back_main', async (ctx) => { await ctx.answerCbQuery(); await showKkMain(ctx); });
 
 async function renderSellList(ctx, page = 0) {
   ctx.session.kkScreen = 'sell';
   const { items, total } = await kkOrderService.listActive(page, PAGE_SIZE);
-  if (!total) {
-    return replaceInterface(ctx, '📭 Нет активных заказов на КК коней.', {
-      ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'kk_back_main')]])
-    });
-  }
+  if (!total) return replaceInterface(ctx, '📭 Нет активных заказов на КК коней.', { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'kk_back_main')]]) });
   const maxPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
   const safePage = Math.min(Math.max(0, page), maxPage);
-
   let text = `💰 <b>Заказы на КК коней</b> (стр. ${safePage + 1}/${maxPage + 1})\n\n`;
   const buttons = [];
   const map = {};
-
-  items.forEach((o, i) => {
-    const gi = safePage * PAGE_SIZE + i + 1;
-    map[gi] = o._id.toString();
-    text += fmtOrder(o, gi) + '\n\n';
-    buttons.push([Markup.button.callback(`🙋 Отозваться #${gi}`, `kk_respond_${gi}`)]);
-  });
-
+  items.forEach((o, i) => { const gi = safePage * PAGE_SIZE + i + 1; map[gi] = o._id.toString(); text += fmtOrder(o, gi) + '\n\n'; buttons.push([Markup.button.callback(`🙋 Отозваться #${gi}`, `kk_respond_${gi}`)]); });
   ctx.session.kkSellMap = map;
   ctx.session.kkSellPage = safePage;
-
   const nav = [];
   if (safePage > 0) nav.push(Markup.button.callback('◀️ Назад', `kk_sell_page_${safePage - 1}`));
   if (safePage < maxPage) nav.push(Markup.button.callback('Вперёд ▶️', `kk_sell_page_${safePage + 1}`));
   if (nav.length) buttons.push(nav);
   buttons.push([Markup.button.callback('🔄 Обновить', `kk_sell_refresh_${safePage}`)]);
   buttons.push([Markup.button.callback('◀️ Назад', 'kk_back_main')]);
-
   await replaceInterface(ctx, text, { ...Markup.inlineKeyboard(buttons) });
 }
 
@@ -158,56 +149,34 @@ bot.action(/^kk_respond_(\d+)$/, async (ctx) => {
   const orderId = (ctx.session?.kkSellMap || {})[gi];
   await ctx.answerCbQuery();
   if (!orderId) return ctx.reply('❌ Заказ не найден (нажмите «🔄 Обновить»)');
-
   try {
     const order = await kkOrderService.getOrder(orderId);
     if (!order || order.status !== 'active') return ctx.reply('❌ Заказ уже неактивен');
     await kkOrderService.markResponded(orderId, ctx.from.id);
-
     const responderWho = ctx.from.username ? `@${esc(ctx.from.username)}` : `ID ${ctx.from.id}`;
-    try {
-      await ctx.telegram.sendMessage(order.userId, `🙋 <b>На ваш заказ отозвались!</b>\n\n🐎 КК конь: <b>${esc(order.percent)}</b>\n🔢 Количество: <b>${order.quantity}</b>\n👤 Отозвался: ${responderWho} (${ctx.from.id})`, { parse_mode: 'HTML' });
-    } catch (e) {}
-
-    await replaceInterface(ctx,
-      `✅ <b>Вы отозвались на заказ</b>\n\n🐎 КК конь: <b>${esc(order.percent)}</b>\n🔢 Количество: <b>${order.quantity}</b>\n👤 Заказчик: ${order.username ? '@' + esc(order.username) : 'ID ' + order.userId} (${order.userId})`,
-      { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', `kk_sell_page_${ctx.session?.kkSellPage || 0}`)]]) }
-    );
+    try { await ctx.telegram.sendMessage(order.userId, `🙋 <b>На ваш заказ отозвались!</b>\n\n🐎 КК конь: <b>${esc(order.percent)}</b>\n🔢 Количество: <b>${order.quantity}</b>\n👤 Отозвался: ${responderWho} (${ctx.from.id})`, { parse_mode: 'HTML' }); } catch (e) {}
+    await replaceInterface(ctx, `✅ <b>Вы отозвались на заказ</b>\n\n🐎 КК конь: <b>${esc(order.percent)}</b>\n🔢 Количество: <b>${order.quantity}</b>\n👤 Заказчик: ${order.username ? '@' + esc(order.username) : 'ID ' + order.userId} (${order.userId})`, { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', `kk_sell_page_${ctx.session?.kkSellPage || 0}`)]]) });
   } catch (e) { await ctx.reply('❌ Ошибка'); }
 });
 
 async function renderMyOrders(ctx, page = 0) {
   ctx.session.kkScreen = 'my';
   const { items, total } = await kkOrderService.listUserOrders(ctx.from.id, page, PAGE_SIZE);
-  if (!total) {
-    return replaceInterface(ctx, '📭 У вас нет активных заказов на КК коней.', {
-      ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'kk_back_main')]])
-    });
-  }
+  if (!total) return replaceInterface(ctx, '📭 У вас нет активных заказов на КК коней.', { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Назад', 'kk_back_main')]]) });
   const maxPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
   const safePage = Math.min(Math.max(0, page), maxPage);
-
   let text = `📋 <b>Мои заказы</b> (стр. ${safePage + 1}/${maxPage + 1})\n\n`;
   const buttons = [];
   const map = {};
-
-  items.forEach((o, i) => {
-    const gi = safePage * PAGE_SIZE + i + 1;
-    map[gi] = o._id.toString();
-    text += fmtOrder(o, gi) + '\n\n';
-    buttons.push([Markup.button.callback(`❌ Отменить #${gi}`, `kk_my_cancel_${gi}`)]);
-  });
-
+  items.forEach((o, i) => { const gi = safePage * PAGE_SIZE + i + 1; map[gi] = o._id.toString(); text += fmtOrder(o, gi) + '\n\n'; buttons.push([Markup.button.callback(`❌ Отменить #${gi}`, `kk_my_cancel_${gi}`)]); });
   ctx.session.kkMyMap = map;
   ctx.session.kkMyPage = safePage;
-
   const nav = [];
   if (safePage > 0) nav.push(Markup.button.callback('◀️ Назад', `kk_my_page_${safePage - 1}`));
   if (safePage < maxPage) nav.push(Markup.button.callback('Вперёд ▶️', `kk_my_page_${safePage + 1}`));
   if (nav.length) buttons.push(nav);
   buttons.push([Markup.button.callback('🔄 Обновить', `kk_my_refresh_${safePage}`)]);
   buttons.push([Markup.button.callback('◀️ Назад', 'kk_back_main')]);
-
   await replaceInterface(ctx, text, { ...Markup.inlineKeyboard(buttons) });
 }
 
@@ -219,10 +188,8 @@ bot.action(/^kk_my_cancel_(\d+)$/, async (ctx) => {
   const orderId = (ctx.session?.kkMyMap || {})[gi];
   await ctx.answerCbQuery();
   if (!orderId) return ctx.reply('❌ Заказ не найден (нажмите «🔄 Обновить»)');
-  try {
-    await kkOrderService.cancelOrder(orderId, ctx.from.id);
-    await renderMyOrders(ctx, ctx.session?.kkMyPage || 0);
-  } catch (e) { await ctx.reply('❌ ' + e.message); }
+  try { await kkOrderService.cancelOrder(orderId, ctx.from.id); await renderMyOrders(ctx, ctx.session?.kkMyPage || 0); }
+  catch (e) { await ctx.reply('❌ ' + e.message); }
 });
 
 module.exports = { showKkMain };
